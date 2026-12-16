@@ -207,6 +207,9 @@ def updateFreeSources = [
 			[regex: /(?m)^[ \t]*public static final String releaseURL = "[^"]*";\r?\n/, label: 'obsolete release URL field'],
 			[regex: /(?m)^[ \t]*UpdateManager\.registerUpdater\(new UpdateManager\(this, "[^"]+", "[^"]+"\)\);\r?\n/, label: 'automatic updater registration']
 		],
+		replacements: [
+			[from: 'List var2 = var1.get();', to: 'List<MissingMapping> var2 = var1.get();', label: 'type the missing-mapping list']
+		],
 		absent: ['UpdateManager', 'CoFH/VERSION', 'releaseURL']
 	],
 	[
@@ -240,6 +243,12 @@ task generateUpdateFreeSources(type: Sync) {
 				if (matches != 1)
 					throw new GradleException("Expected one ${strip.label} in ${entry.path}, found ${matches}")
 				source = pattern.matcher(source).replaceFirst('')
+			}
+			(entry.replacements ?: []).each { replacement ->
+				int matches = source.split(java.util.regex.Pattern.quote(replacement.from), -1).length - 1
+				if (matches != 1)
+					throw new GradleException("Expected one ${replacement.label} in ${entry.path}, found ${matches}")
+				source = source.replace(replacement.from, replacement.to)
 			}
 			entry.absent.each { marker ->
 				if (source.contains(marker))
