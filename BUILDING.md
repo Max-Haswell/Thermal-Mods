@@ -22,7 +22,7 @@ The shared stable release identifier is `1.7.10.N`. `N` is the count of non-empt
 ## Automatic builds and releases
 
 - `.github/workflows/release-build.yml` builds and verifies all eight JARs on every push and pull request, then uploads them as workflow artifacts.
-- After a successful push to the default `1.7.10` branch, the workflow automatically publishes a GitHub Release containing all eight JARs. The tag and release title use the version calculated from `release-changes.txt`; pull requests only build and verify, they do not publish.
+- After a successful push to the repository's configured default branch, the workflow automatically publishes a GitHub Release containing all eight JARs. The tag and release title use the version calculated from `release-changes.txt`; pull requests only build and verify, they do not publish.
 - Add one `release-changes.txt` line for each logical release. The workflow refuses to move an existing version tag to a different commit, so every logical release gets a new version. Re-running the same successful commit is safe: it refreshes that release's JAR assets from the verified build without moving the tag.
 - To build locally after each saved file change, start the watcher once:
 
