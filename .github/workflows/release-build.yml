@@ -34,7 +34,7 @@ jobs:
               tail -n 80 "$log"
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
-            excerpt="$(tail -n 80 "$log" | tr '\n' ' ' | cut -c1-12000)"
+            excerpt="$(tail -n 150 "$log" | grep -v 'Invalid cookie header' | tail -n 40 | tr '\n' ' ' | cut -c1-10000)"
             excerpt="${excerpt//'%'/'%25'}"
             excerpt="${excerpt//$'\r'/'%0D'}"
             printf '::error title=Gradle build failed::exit %s: %s\n' "$result" "$excerpt"
