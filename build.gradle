@@ -1,0 +1,51 @@
+buildscript {
+	repositories {
+		mavenCentral()
+		maven {
+			name = "forge"
+			url = "http://files.minecraftforge.net/maven"
+		}
+		maven {
+			name = "sonatype"
+			url = "https://oss.sonatype.org/content/repositories/snapshots/"
+		}
+	}
+	dependencies {
+		classpath 'net.minecraftforge.gradle:ForgeGradle:1.2-SNAPSHOT'
+	}
+}
+
+repositories {
+	flatDir {
+		dirs 'lib'
+	}
+}
+
+apply plugin: 'forge'
+
+[compileJava, compileTestJava]*.options*.encoding = 'UTF-8'
+
+version = "1.7.10"
+group= "cofh"
+archivesBaseName = "ThermalMods-Classes"
+jar.extension = "zip"
+
+sourceCompatibility = targetCompatibility = '1.8'
+compileJava {
+	sourceCompatibility = targetCompatibility = '1.8'
+}
+
+minecraft {
+    version = "1.7.10-10.13.4.1614-1.7.10"
+    runDir = "eclipse"
+}
+
+dependencies {
+	compile name: 'bukkit-1.7.10'
+	compile name: 'EventHelper-1.7.10-1.11-dev'
+	compile name: 'CoFHCore-[1.7.10]3.1.4-329-dev'
+	compile name: 'ThermalFoundation-[1.7.10]1.2.6-118-dev'
+	compile name: 'ThermalExpansion-[1.7.10]4.1.5-248-dev'
+	compile name: 'ThermalDynamics-[1.7.10]1.2.1-172-dev'
+	compile name: 'buildcraft-7.1.20-dev'
+}
