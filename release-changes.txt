@@ -1,3 +1,4 @@
 Client/server EventHelper compatibility: client builds use no-op stubs; server CoFHCore hard-requires the installed EventHelper mod.
 Build automation: produce eight full client/server JARs, watch local changes, and publish versioned releases from successful default-branch builds.
 Remove automatic update polling, notification settings, and stale CoFH URLs from all four mod JARs; retain Forge version compatibility checks.
+ThermalDynamics: package precomposed duct sprites for GTNH-Web-Map resource scanning.

@@ -317,6 +317,89 @@ def components = [
 	]
 ]
 
+// Thermal Dynamics synthesizes duct sprites at runtime from the base texture
+// and the transparency mask. GTNH-Web-Map expects those atlas sprites as
+// flattened PNG resources inside the mod JAR, so package the exact generated
+// sprites as compatibility aliases for its resource scanner.
+def webMapDuctSprites = [
+	[name: 'copper', raw: true, transparent: true],
+	[name: 'electrum', raw: false, transparent: true],
+	[name: 'enderium', raw: true, transparent: true],
+	[name: 'fluxElectrum', raw: true, transparent: true],
+	[name: 'invar', raw: true, transparent: true],
+	[name: 'lead', raw: false, transparent: true],
+	[name: 'lumium', raw: true, transparent: false],
+	[name: 'support', raw: true, transparent: false],
+	[name: 'tin', raw: true, transparent: true],
+	[name: 'tin_1', raw: true, transparent: false],
+	[name: 'tin_2', raw: true, transparent: false]
+]
+
+task generateThermalDynamicsWebMapSprites {
+	inputs.file file(components.thermaldynamics.baseJar)
+	outputs.dir file("$buildDir/generated/thermaldynamics-webmap")
+	doLast {
+		File outputRoot = file("$buildDir/generated/thermaldynamics-webmap")
+		if (outputRoot.exists() && !outputRoot.deleteDir())
+			throw new GradleException("Cannot clean generated GTNH-Web-Map resources: ${outputRoot}")
+		File outputDir = new File(outputRoot, 'assets/thermaldynamics/textures/blocks')
+		if (!outputDir.mkdirs() && !outputDir.isDirectory())
+			throw new GradleException("Cannot create generated GTNH-Web-Map resource directory: ${outputDir}")
+
+		def archive = new java.util.zip.ZipFile(file(components.thermaldynamics.baseJar))
+		try {
+			def readBaseTexture = { String name ->
+				String path = "assets/thermaldynamics/textures/blocks/duct/base/${name}"
+				def entry = archive.getEntry(path)
+				if (entry == null)
+					throw new GradleException("Missing ThermalDynamics source texture for Web Map: ${path}")
+				def stream = archive.getInputStream(entry)
+				try {
+					def image = javax.imageio.ImageIO.read(stream)
+					if (image == null)
+						throw new GradleException("Cannot decode ThermalDynamics source texture: ${path}")
+					return image
+				}
+				finally {
+					stream.close()
+				}
+			}
+			def writeSprite = { String name, java.awt.image.BufferedImage image ->
+				File destination = new File(outputDir, "${name}.png")
+				if (!javax.imageio.ImageIO.write(image, 'png', destination))
+					throw new GradleException("Cannot write generated ThermalDynamics sprite: ${destination}")
+			}
+
+			def transparencyMask = readBaseTexture('trans.png')
+			webMapDuctSprites.each { sprite ->
+				def base = readBaseTexture("${sprite.name}.png")
+				if (sprite.raw)
+					writeSprite("Duct_${sprite.name}", base)
+				if (sprite.transparent) {
+					if (transparencyMask.width % base.width != 0 || transparencyMask.height % base.height != 0)
+						throw new GradleException("Incompatible ThermalDynamics duct texture dimensions for ${sprite.name}")
+					int repeatX = transparencyMask.width / base.width
+					int repeatY = transparencyMask.height / base.height
+					if (repeatX != repeatY)
+						throw new GradleException("Non-uniform ThermalDynamics duct texture scaling for ${sprite.name}")
+					def composed = new java.awt.image.BufferedImage(transparencyMask.width, transparencyMask.height, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+					for (int y = 0; y < transparencyMask.height; y++) {
+						for (int x = 0; x < transparencyMask.width; x++) {
+							int basePixel = base.getRGB(x / repeatX, y / repeatY)
+							int maskAlpha = (transparencyMask.getRGB(x, y) >>> 24) & 0xff
+							composed.setRGB(x, y, maskAlpha == 0 ? basePixel : 0)
+						}
+					}
+					writeSprite("Duct_${sprite.name}_trans", composed)
+				}
+			}
+		}
+		finally {
+			archive.close()
+		}
+	}
+}
+
 // Preserve every original manifest attribute and section before adding our
 // release metadata. Forge's coremod and AT headers therefore survive repacking.
 def baseManifestData = { File jarFile ->
@@ -408,6 +491,10 @@ variants.each { side, sourceSet ->
 			}
 			from(zipTree(overlayTask.archivePath)) {
 				exclude 'META-INF/MANIFEST.MF'
+			}
+			if (componentId == 'thermaldynamics') {
+				dependsOn generateThermalDynamicsWebMapSprites
+				from("$buildDir/generated/thermaldynamics-webmap")
 			}
 			destinationDir = file("$buildDir/releases")
 			archiveName = "${spec.taskKey}-${releaseVersion}-${side}.jar"
@@ -506,6 +593,17 @@ task verifyReleaseArtifacts {
 				}
 				if (artifact.name.startsWith('ThermalDynamics-') && attributes.getValue('FMLAT') != 'tdynamics_at.cfg')
 					throw new GradleException("ThermalDynamics access-transformer metadata is missing from ${artifact.name}")
+				if (artifact.name.startsWith('ThermalDynamics-')) {
+					def requiredWebMapSprites = []
+					webMapDuctSprites.each { sprite ->
+						if (sprite.raw) requiredWebMapSprites << "assets/thermaldynamics/textures/blocks/Duct_${sprite.name}.png"
+						if (sprite.transparent) requiredWebMapSprites << "assets/thermaldynamics/textures/blocks/Duct_${sprite.name}_trans.png"
+					}
+					requiredWebMapSprites.each { path ->
+						if (jarFile.getEntry(path) == null)
+							throw new GradleException("ThermalDynamics Web Map compatibility sprite is missing from ${artifact.name}: ${path}")
+					}
+				}
 			}
 			finally {
 				jarFile.close()
