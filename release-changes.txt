@@ -3,3 +3,4 @@ Build automation: produce eight full client/server JARs, watch local changes, an
 Remove automatic update polling, notification settings, and stale CoFH URLs from all four mod JARs; retain Forge version compatibility checks.
 ThermalDynamics: package precomposed duct sprites for GTNH-Web-Map resource scanning.
 Thermal Foundation: reuse the registered Steam fluid and defer its world block when Railcraft is installed, avoiding duplicate fluid blocks.
+CoFHCore: retain a no-op UpdateManager compatibility shim so legacy add-ons can initialize without restoring network update checks.

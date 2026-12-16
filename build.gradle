@@ -287,7 +287,8 @@ def components = [
 		includes: [
 			'cofh/CoFHCore*.class', 'cofh/asm/**', 'cofh/asmhooks/**',
 			'cofh/api/energy/ItemEnergyContainer*.class', 'cofh/core/**',
-			'cofh/lib/**', 'com/gamerforea/cofh/**',
+			'cofh/lib/**', 'cofh/mod/updater/UpdateManager.class',
+			'com/gamerforea/cofh/**',
 			'com/gamerforea/eventhelper/**', 'net/minecraft/**'
 		]
 	],
@@ -553,21 +554,30 @@ task verifyReleaseArtifacts {
 				def component = components.values().find { artifact.name.startsWith("${it.taskKey}-") }
 				if (component == null || jarFile.getEntry(component.mainClass) == null)
 					throw new GradleException("The full upstream mod class is missing from ${artifact.name}")
-				def obsoleteUpdaterClasses = [
-					'cofh/mod/updater/UpdateManager.class',
-					'cofh/mod/updater/UpdateCheckThread.class'
-				]
+				String updaterCompatibilityClass = 'cofh/mod/updater/UpdateManager.class'
+				if (artifact.name.startsWith('CoFHCore-')) {
+					if (jarFile.getEntry(updaterCompatibilityClass) == null)
+						throw new GradleException("The no-op updater compatibility shim is missing from ${artifact.name}")
+				} else if (jarFile.getEntry(updaterCompatibilityClass) != null) {
+					throw new GradleException("The updater compatibility shim must only be packaged in CoFHCore: ${artifact.name}")
+				}
+				def forbiddenUpdaterClasses = ['cofh/mod/updater/UpdateCheckThread.class']
 				def forbiddenUpdaterMarkers = [
 					'UpdateManager', 'UpdateCheckThread', 'registerUpdater', 'releaseURL',
 					'raw.github.com/CoFH/VERSION/', 'raw.github.com/skyboy/',
 					'teamcofh.com/downloads/', 'EnableUpdateNotifications',
 					'enableUpdateNotice', 'DOWNLOAD_URL'
 				]
+				def forbiddenShimMarkers = [
+					'UpdateCheckThread', 'java/lang/Thread', 'java/net/URL',
+					'java/io/BufferedReader', 'FMLCommonHandler',
+					'info.cofh.updater.', 'raw.github.com/', 'teamcofh.com/'
+				]
 				def entries = jarFile.entries()
 				while (entries.hasMoreElements()) {
 					def entry = entries.nextElement()
-					if (obsoleteUpdaterClasses.contains(entry.name))
-						throw new GradleException("Legacy automatic updater class remains in ${artifact.name}: ${entry.name}")
+					if (forbiddenUpdaterClasses.contains(entry.name) || (entry.name.startsWith('cofh/mod/updater/UpdateManager') && entry.name != updaterCompatibilityClass))
+						throw new GradleException("Legacy automatic updater implementation remains in ${artifact.name}: ${entry.name}")
 					if (!entry.directory && entry.name.endsWith('.class')) {
 						def classStream = jarFile.getInputStream(entry)
 						String classData
@@ -577,7 +587,8 @@ task verifyReleaseArtifacts {
 						finally {
 							classStream.close()
 						}
-						forbiddenUpdaterMarkers.each { marker ->
+						def markers = entry.name == updaterCompatibilityClass ? forbiddenShimMarkers : forbiddenUpdaterMarkers
+						markers.each { marker ->
 							if (classData.contains(marker))
 								throw new GradleException("Legacy automatic update-check marker ${marker} remains in ${artifact.name}:${entry.name}")
 						}
