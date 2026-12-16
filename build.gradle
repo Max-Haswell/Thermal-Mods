@@ -33,6 +33,74 @@ minecraft {
 	runDir = 'eclipse'
 }
 
+// ForgeGradle 1.2 hard-codes retired Minecraft S3 download URLs. Seed its
+// expected cache files from Mojang's current version manifest instead.
+def releaseMinecraftVersion = '1.7.10'
+def forgeClientDownload = tasks.getByName('downloadClient')
+def forgeServerDownload = tasks.getByName('downloadServer')
+File releaseMinecraftClientJar = forgeClientDownload.output
+File releaseMinecraftServerJar = forgeServerDownload.output
+
+def sha1Of = { File input ->
+	def digest = java.security.MessageDigest.getInstance('SHA-1')
+	input.withInputStream { stream ->
+		byte[] buffer = new byte[16384]
+		int count
+		while ((count = stream.read(buffer)) != -1) digest.update(buffer, 0, count)
+	}
+	digest.digest().collect { byte value -> String.format('%02x', value & 0xff) }.join()
+}
+
+task prepareVanillaMinecraftJars {
+	inputs.property 'minecraftVersion', releaseMinecraftVersion
+	outputs.files releaseMinecraftClientJar, releaseMinecraftServerJar
+	doLast {
+		def json = new groovy.json.JsonSlurper()
+		def manifest = json.parse(new URL('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json'))
+		def versionEntry = manifest.versions.find { it.id == releaseMinecraftVersion }
+		if (versionEntry == null)
+			throw new GradleException("Mojang's version manifest does not contain Minecraft ${releaseMinecraftVersion}")
+		def versionInfo = json.parse(new URL(versionEntry.url))
+		def downloadAndVerify = { File destination, Map artifact, String side ->
+			if (artifact == null || !artifact.url || !artifact.sha1)
+				throw new GradleException("Mojang's ${releaseMinecraftVersion} metadata has no ${side} download")
+			destination.parentFile.mkdirs()
+			if (destination.isFile() && sha1Of(destination) == artifact.sha1)
+				return
+			File partial = new File(destination.parentFile, destination.name + '.part')
+			if (partial.exists()) partial.delete()
+			def stream = new URL(artifact.url).openStream()
+			try {
+				partial.withOutputStream { output ->
+					byte[] buffer = new byte[16384]
+					int count
+					while ((count = stream.read(buffer)) != -1) output.write(buffer, 0, count)
+				}
+			}
+			finally {
+				stream.close()
+			}
+			if (sha1Of(partial) != artifact.sha1) {
+				partial.delete()
+				throw new GradleException("SHA-1 verification failed for the Minecraft ${side} JAR")
+			}
+			if (destination.exists() && !destination.delete())
+				throw new GradleException("Cannot replace cached Minecraft ${side} JAR: ${destination}")
+			if (!partial.renameTo(destination))
+				throw new GradleException("Cannot move downloaded Minecraft ${side} JAR into the ForgeGradle cache")
+		}
+		downloadAndVerify(releaseMinecraftClientJar, versionInfo.downloads.client, 'client')
+		downloadAndVerify(releaseMinecraftServerJar, versionInfo.downloads.server, 'server')
+	}
+}
+
+// Make ForgeGradle's legacy download tasks consume the verified cache files
+// above, rather than contacting its obsolete S3 endpoints.
+[forgeClientDownload, forgeServerDownload].each { downloadTask ->
+	downloadTask.dependsOn prepareVanillaMinecraftJars
+	downloadTask.onlyIf { false }
+}
+
 // Compile the patch sources independently for both sides. The only source
 // difference is CoFHCore's mod dependency: it is required on a server, but
 // client artifacts use no-op compatibility classes and must not require it.
