@@ -385,7 +385,7 @@ task generateThermalDynamicsWebMapSprites {
 					def composed = new java.awt.image.BufferedImage(transparencyMask.width, transparencyMask.height, java.awt.image.BufferedImage.TYPE_INT_ARGB)
 					for (int y = 0; y < transparencyMask.height; y++) {
 						for (int x = 0; x < transparencyMask.width; x++) {
-							int basePixel = base.getRGB(x / repeatX, y / repeatY)
+							int basePixel = base.getRGB(x.intdiv(repeatX), y.intdiv(repeatY))
 							int maskAlpha = (transparencyMask.getRGB(x, y) >>> 24) & 0xff
 							composed.setRGB(x, y, maskAlpha == 0 ? basePixel : 0)
 						}
