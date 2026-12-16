@@ -12,15 +12,33 @@ jobs:
     name: Build all client and server JARs
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '8'
       - name: Build and verify all eight release JARs
-        run: ./gradlew assembleRelease --no-daemon
+        shell: bash
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/thermal-mods-gradle.log"
+          ./gradlew assembleRelease --no-daemon 2>&1 | tee "$log"
+          result=${PIPESTATUS[0]}
+          if [[ "$result" -ne 0 ]]; then
+            {
+              echo '### Gradle build failure excerpt'
+              echo '```text'
+              tail -n 80 "$log"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            excerpt="$(tail -n 20 "$log" | tr '\n' ' ' | cut -c1-3000)"
+            excerpt="${excerpt//'%'/'%25'}"
+            excerpt="${excerpt//$'\r'/'%0D'}"
+            printf '::error title=Gradle build failed::%s\n' "$excerpt"
+          fi
+          exit "$result"
       - name: Upload release artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: thermal-mods-${{ github.sha }}
           path: build/releases/*.jar
@@ -36,11 +54,11 @@ jobs:
       actions: read
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Download the verified release JARs
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: thermal-mods-${{ github.sha }}
           path: release-assets
