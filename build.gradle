@@ -104,6 +104,10 @@ task prepareVanillaMinecraftJars {
 // Make ForgeGradle's legacy download tasks consume the verified cache files
 // above, rather than contacting its obsolete S3 endpoints.
 [forgeClientDownload, forgeServerDownload].each { downloadTask ->
+	// ForgeGradle's CachedTask only-if predicate deletes cache outputs when
+	// their private checksum sidecars are missing; we produce verified files
+	// ourselves, so disable that cache layer before skipping the downloader.
+	downloadTask.setDoesCache(false)
 	downloadTask.dependsOn prepareVanillaMinecraftJars
 	downloadTask.onlyIf { false }
 }
