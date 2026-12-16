@@ -1,7 +1,7 @@
 package com.gamerforea.cofh;
 
-import com.gamerforea.eventhelper.util.FastUtils;
 import com.google.common.collect.Sets;
+import cpw.mods.fml.common.Loader;
 import cpw.mods.fml.common.registry.GameData;
 import net.minecraft.block.Block;
 import net.minecraft.item.Item;
@@ -9,6 +9,7 @@ import net.minecraft.item.ItemBlock;
 import net.minecraft.item.ItemStack;
 import net.minecraftforge.common.config.Configuration;
 
+import java.io.File;
 import java.util.Set;
 
 import static net.minecraftforge.common.config.Configuration.CATEGORY_GENERAL;
@@ -41,7 +42,6 @@ public final class EventConfig
 	public static boolean plateTeleportPlayerAndItemOnly = true;
 	public static int activatorRulePolicy = 0;
 
-	public static boolean updateCheck = false;
 
 	public static final Set<String> activatorBlackList = Sets.newHashSet("minecraft:stone", "IC2:blockMachine:5");
 	public static final Set<String> activatorContinuousWhiteList = Sets.newHashSet();
@@ -54,7 +54,11 @@ public final class EventConfig
 	{
 		try
 		{
-			Configuration cfg = FastUtils.getConfig("ThermalMods");
+			File configDir = new File(Loader.instance().getConfigDir(), "Events");
+			if (!configDir.isDirectory() && !configDir.mkdirs())
+				throw new IllegalStateException("Cannot create config directory " + configDir.getAbsolutePath());
+			Configuration cfg = new Configuration(new File(configDir, "ThermalMods.cfg"));
+			cfg.load();
 			String c = CATEGORY_GENERAL;
 
 			activatorEvent = cfg.getBoolean("activatorEvent", c, activatorEvent, "Активатор (взаимодействие с блоками/сущностями)");
@@ -82,7 +86,6 @@ public final class EventConfig
 
 			activatorRulePolicy = cfg.getInt("activatorRulePolicy", c, activatorRulePolicy, 0, 1, "Политика использования списка правил Активатора (0 - отмена работы при наличии запрета вне зависимости от порядка; 1 - решение принимается первым подходящим правилом)");
 
-			updateCheck = cfg.getBoolean("updateCheck", c, updateCheck, "Проверять наличие обновлений");
 
 			readStringSet(cfg, "activatorBlackList", c, "Чёрный список предметов для Активатора", activatorBlackList);
 			readStringSet(cfg, "activatorContinuousWhiteList", c, "Белый список 'зажимаемых' предметов для Активатора", activatorContinuousWhiteList);

@@ -27,7 +27,6 @@ import cofh.core.world.FeatureParser;
 import cofh.core.world.WorldHandler;
 import cofh.lib.util.helpers.SecurityHelper;
 import cofh.mod.BaseMod;
-import cofh.mod.updater.UpdateManager;
 import com.gamerforea.cofh.EventConfig;
 import cpw.mods.fml.common.Mod;
 import cpw.mods.fml.common.Mod.CustomProperty;
@@ -66,7 +65,6 @@ public class CoFHCore extends BaseMod
 	public static final String dependencies = "required-after:Forge@[10.13.4.1448,10.14);";
 	public static final String modGuiFactory = "cofh.core.gui.GuiConfigCoreFactory";
 	public static final String version_group = "required-after:CoFHCore@[1.7.10R3.1.4,1.7.10R3.2.0);";
-	public static final String releaseURL = "https://raw.github.com/CoFH/VERSION/master/CoFHCore";
 	@Instance("CoFHCore")
 	public static CoFHCore instance;
 	@SidedProxy(clientSide = "cofh.core.ProxyClient", serverSide = "cofh.core.Proxy")
@@ -93,7 +91,6 @@ public class CoFHCore extends BaseMod
 	public void preInit(FMLPreInitializationEvent var1)
 	{
 		CoFHProps.configDir = var1.getModConfigurationDirectory();
-		UpdateManager.registerUpdater(new UpdateManager(this, "https://raw.github.com/CoFH/VERSION/master/CoFHCore", "http://teamcofh.com/downloads/"));
 		configCore.setConfiguration(new Configuration(new File(CoFHProps.configDir, "/cofh/core/common.cfg"), true));
 		configClient.setConfiguration(new Configuration(new File(CoFHProps.configDir, "/cofh/core/client.cfg"), true));
 		MinecraftForge.EVENT_BUS.register(proxy);
@@ -212,9 +209,7 @@ public class CoFHCore extends BaseMod
 	private boolean moduleCore()
 	{
 		String var2 = "General";
-		String var1 = "Set to TRUE to be informed of non-critical updates. You will still receive critical update notifications.";
-		CoFHProps.enableUpdateNotice = configCore.get(var2, "EnableUpdateNotifications", true, var1);
-		var1 = "Set to TRUE for this to log when a block is dismantled.";
+		String var1 = "Set to TRUE for this to log when a block is dismantled.";
 		CoFHProps.enableDismantleLogging = configCore.get(var2, "EnableDismantleLogging", false, var1);
 		var1 = "Set to TRUE to display death messages for any named entity.";
 		CoFHProps.enableLivingEntityDeathMessages = configCore.get(var2, "EnableGenericDeathMessage", true, var1);

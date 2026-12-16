@@ -1,0 +1,136 @@
+name: Build and release Thermal Mods
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-release:
+    name: Build all client and server JARs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '8'
+      - name: Build and verify all eight release JARs
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/thermal-mods-gradle.log"
+          if ./gradlew assembleRelease --no-daemon >"$log" 2>&1; then
+            tail -n 30 "$log"
+          else
+            result=$?
+            echo '::group::Gradle failure details'
+            tail -n 80 "$log"
+            echo '::endgroup::'
+            {
+              echo '### Gradle build failure excerpt'
+              echo '```text'
+              tail -n 80 "$log"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            excerpt="$(tail -n 150 "$log" | grep -v 'Invalid cookie header' | tail -n 40 | tr '\n' ' ' | cut -c1-10000)"
+            excerpt="${excerpt//'%'/'%25'}"
+            excerpt="${excerpt//$'\r'/'%0D'}"
+            printf '::error title=Gradle build failed::exit %s: %s\n' "$result" "$excerpt"
+            exit "$result"
+          fi
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: thermal-mods-${{ github.sha }}
+          path: build/releases/*.jar
+          if-no-files-found: error
+          retention-days: 30
+
+  publish-release:
+    name: Publish versioned GitHub release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/1.7.10'
+    needs: build-release
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Download the verified release JARs
+        uses: actions/download-artifact@v8
+        with:
+          name: thermal-mods-${{ github.sha }}
+          path: release-assets
+      - name: Validate payload and calculate release version
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          jars=(release-assets/*.jar)
+          if [[ ${#jars[@]} -ne 8 ]]; then
+            echo "::error::Expected eight JAR assets, found ${#jars[@]}"
+            exit 1
+          fi
+          core_client=(release-assets/CoFHCore-*-client.jar)
+          if [[ ${#core_client[@]} -ne 1 ]]; then
+            echo "::error::Could not determine the release version from the CoFHCore client JAR"
+            exit 1
+          fi
+          version="${core_client[0]#release-assets/CoFHCore-}"
+          version="${version%-client.jar}"
+          if [[ ! "$version" =~ ^1\.7\.10\.[0-9]+$ ]]; then
+            echo "::error::Unexpected release version: $version"
+            exit 1
+          fi
+          change_count="$(awk '{ line=$0; sub(/^[[:space:]]+/, "", line); sub(/[[:space:]]+$/, "", line); if (length(line) && substr(line, 1, 1) != "#") count++ } END { print count + 0 }' release-changes.txt)"
+          expected_version="1.7.10.${change_count}"
+          if [[ "$version" != "$expected_version" ]]; then
+            echo "::error::Artifact version $version does not match release-changes.txt ($expected_version)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Protect version tags and make retries idempotent
+        id: tag-check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version='${{ steps.release.outputs.version }}'
+          if git show-ref --verify --quiet "refs/tags/${version}"; then
+            tagged_commit="$(git rev-parse "${version}^{commit}")"
+            if [[ "$tagged_commit" != "$GITHUB_SHA" ]]; then
+              echo "::error::Release tag ${version} already points at a different commit. Add a release-changes.txt entry for the next logical version instead of overwriting a published release."
+              exit 1
+            fi
+            if gh release view "$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "Release ${version} already exists for this commit; treating this retry as successful."
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+      - name: Refresh assets when retrying an existing release
+        if: steps.tag-check.outputs.skip == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release upload '${{ steps.release.outputs.version }}' release-assets/*.jar
+          --repo '${{ github.repository }}'
+          --clobber
+      - name: Publish GitHub Release with all eight JARs
+        if: steps.tag-check.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create '${{ steps.release.outputs.version }}' release-assets/*.jar
+          --repo '${{ github.repository }}'
+          --target '${{ github.sha }}'
+          --title 'Thermal Mods ${{ steps.release.outputs.version }}'
+          --generate-notes
+          --latest
