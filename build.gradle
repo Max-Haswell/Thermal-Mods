@@ -55,6 +55,8 @@ task prepareVanillaMinecraftJars {
 	inputs.property 'minecraftVersion', releaseMinecraftVersion
 	outputs.files releaseMinecraftClientJar, releaseMinecraftServerJar
 	doLast {
+		logger.lifecycle("Mojang ${releaseMinecraftVersion} client cache target: ${releaseMinecraftClientJar}")
+		logger.lifecycle("Mojang ${releaseMinecraftVersion} server cache target: ${releaseMinecraftServerJar}")
 		def json = new groovy.json.JsonSlurper()
 		def manifest = json.parse(new URL('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json'))
 		def versionEntry = manifest.versions.find { it.id == releaseMinecraftVersion }
@@ -91,6 +93,11 @@ task prepareVanillaMinecraftJars {
 		}
 		downloadAndVerify(releaseMinecraftClientJar, versionInfo.downloads.client, 'client')
 		downloadAndVerify(releaseMinecraftServerJar, versionInfo.downloads.server, 'server')
+		[releaseMinecraftClientJar, releaseMinecraftServerJar].each { File jar ->
+			if (!jar.isFile() || jar.length() == 0)
+				throw new GradleException("Verified Minecraft JAR was not written to ${jar.canonicalPath}")
+			logger.lifecycle("Verified Mojang JAR ready: ${jar.canonicalPath} (${jar.length()} bytes)")
+		}
 	}
 }
 
