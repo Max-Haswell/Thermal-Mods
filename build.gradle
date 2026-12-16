@@ -174,9 +174,9 @@ task generateUpdateFreeSources(type: Sync) {
 compileServerJava.dependsOn generateServerSources, generateUpdateFreeSources
 compileClientJava.dependsOn generateClientSources, generateUpdateFreeSources
 
-// ForgeGradle 1.2 generates the MCP Forge artifact during this setup task;
-// run it before either side resolves its compile classpath on a clean checkout.
-[compileServerJava, compileClientJava].each { it.dependsOn 'setupDecompWorkspace' }
+// ForgeGradle's CI workspace generates the MCP Forge artifact needed for
+// compilation without downloading runtime assets or decompiling Minecraft.
+[compileServerJava, compileClientJava].each { it.dependsOn 'setupCIWorkspace' }
 
 // The normal `jar` task is kept as an empty placeholder because ForgeGradle
 // 1.2's global `reobf` task is wired to it by the plugin. Actual release JARs
