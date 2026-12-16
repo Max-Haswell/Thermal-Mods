@@ -1,10 +1,10 @@
 package com.gamerforea.cofh;
 
-import com.gamerforea.eventhelper.EventHelper;
 import com.google.common.base.Strings;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.annotations.Expose;
+import cpw.mods.fml.common.Loader;
 import cpw.mods.fml.common.registry.GameData;
 import net.minecraft.block.Block;
 import net.minecraft.item.Item;
@@ -25,7 +25,7 @@ import java.util.List;
 public final class ActivatorConfig
 {
 	private static final List<ActivatorRule> RULES = new ArrayList<>();
-	private static final File CFG_DIR = EventHelper.cfgDir;
+	private static final File CFG_DIR = new File(Loader.instance().getConfigDir(), "Events");
 	private static final File CFG_FILE = new File(CFG_DIR, "ThermalExpansion_ActivatorRules.json");
 	private static final File OLD_CFG_FILE = new File(CFG_DIR, "ThermalExpansion_Activator.json");
 

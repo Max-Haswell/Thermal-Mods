@@ -3,8 +3,6 @@ package com.gamerforea.cofh;
 import cofh.thermaldynamics.block.Attachment;
 import cofh.thermaldynamics.gui.container.ContainerAttachmentBase;
 import cofh.thermalexpansion.gui.container.ContainerTEBase;
-import com.gamerforea.eventhelper.util.ConvertUtils;
-import com.gamerforea.eventhelper.util.FastUtils;
 import com.mojang.authlib.GameProfile;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.inventory.Container;
@@ -13,7 +11,9 @@ import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.world.World;
+import net.minecraft.world.WorldServer;
 import net.minecraftforge.common.util.FakePlayer;
+import net.minecraftforge.common.util.FakePlayerFactory;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -27,8 +27,10 @@ public final class ModUtils
 
 	public static FakePlayer getModFake(World world)
 	{
+		if (!(world instanceof WorldServer))
+			return null;
 		if (player == null)
-			player = FastUtils.getFake(world, profile);
+			player = FakePlayerFactory.get((WorldServer) world, profile);
 		else
 			player.worldObj = world;
 
@@ -52,12 +54,18 @@ public final class ModUtils
 	{
 		try
 		{
-			return ConvertUtils.toBukkitEntity(player).hasPermission(permission);
+			Class<?> convertUtils = Class.forName("com.gamerforea.eventhelper.util.ConvertUtils");
+			Object bukkitPlayer = convertUtils.getMethod("toBukkitEntity", EntityPlayer.class).invoke(null, player);
+			return Boolean.TRUE.equals(bukkitPlayer.getClass().getMethod("hasPermission", String.class).invoke(bukkitPlayer, permission));
 		}
 		catch (Exception ignored)
 		{
+			return false;
 		}
-		return false;
+		catch (LinkageError ignored)
+		{
+			return false;
+		}
 	}
 
 	public static boolean isOpenedTile(EntityPlayer player, Attachment attachment)

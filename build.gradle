@@ -1,14 +1,8 @@
 buildscript {
 	repositories {
 		mavenCentral()
-		maven {
-			name = "forge"
-			url = "http://files.minecraftforge.net/maven"
-		}
-		maven {
-			name = "sonatype"
-			url = "https://oss.sonatype.org/content/repositories/snapshots/"
-		}
+		maven { url = 'https://maven.minecraftforge.net' }
+		maven { url = 'https://oss.sonatype.org/content/repositories/snapshots/' }
 	}
 	dependencies {
 		classpath 'net.minecraftforge.gradle:ForgeGradle:1.2-SNAPSHOT'
@@ -16,36 +10,427 @@ buildscript {
 }
 
 repositories {
-	flatDir {
-		dirs 'lib'
-	}
+	mavenCentral()
+	maven { url = 'https://maven.minecraftforge.net' }
+	flatDir { dirs 'lib' }
 }
 
 apply plugin: 'forge'
 
-[compileJava, compileTestJava]*.options*.encoding = 'UTF-8'
-
-version = "1.7.10"
-group= "cofh"
-archivesBaseName = "ThermalMods-Classes"
-jar.extension = "zip"
-
 sourceCompatibility = targetCompatibility = '1.8'
-compileJava {
-	sourceCompatibility = targetCompatibility = '1.8'
-}
+group = 'cofh'
+archivesBaseName = 'ThermalMods'
+
+// Gradle 2.14.1 is the newest Gradle 2.x release for the legacy ForgeGradle
+// 1.2 toolchain used by Minecraft 1.7.10. Build requires a Java 8 JDK.
+def changeLedger = file('release-changes.txt')
+def releaseChanges = changeLedger.exists() ? changeLedger.readLines('UTF-8').collect { it.trim() }.findAll { it && !it.startsWith('#') } : []
+def releaseVersion = "1.7.10.${releaseChanges.size()}"
+version = releaseVersion
 
 minecraft {
-    version = "1.7.10-10.13.4.1614-1.7.10"
-    runDir = "eclipse"
+	version = '1.7.10-10.13.4.1614-1.7.10'
+	runDir = 'eclipse'
+}
+
+// Compile the patch sources independently for both sides. The only source
+// difference is CoFHCore's mod dependency: it is required on a server, but
+// client artifacts use no-op compatibility classes and must not require it.
+sourceSets {
+	main {
+		java.srcDirs = []
+	}
+	server {
+		java.srcDirs = ["$buildDir/generated/server/java", "$buildDir/generated/upstream-mods/java"]
+		output.classesDir = file("$buildDir/classes/server")
+	}
+	client {
+		java.srcDirs = ["$buildDir/generated/client/java", "$buildDir/generated/upstream-mods/java", 'src/clientCompat/java']
+		output.classesDir = file("$buildDir/classes/client")
+	}
+}
+
+configurations {
+	serverCompile.extendsFrom compile
+	clientCompile.extendsFrom compile
 }
 
 dependencies {
-	compile name: 'bukkit-1.7.10'
-	compile name: 'EventHelper-1.7.10-1.11-dev'
+	// These development JARs provide the deobfuscated APIs used to compile the
+	// patch sources. Final release artifacts are based on the production JARs.
 	compile name: 'CoFHCore-[1.7.10]3.1.4-329-dev'
 	compile name: 'ThermalFoundation-[1.7.10]1.2.6-118-dev'
 	compile name: 'ThermalExpansion-[1.7.10]4.1.5-248-dev'
 	compile name: 'ThermalDynamics-[1.7.10]1.2.1-172-dev'
 	compile name: 'buildcraft-7.1.20-dev'
+
+	// Server-only compile dependencies; neither is bundled into a Thermal Mods JAR.
+	serverCompile name: 'EventHelper-1.7.10-1.11-dev'
+	serverCompile name: 'bukkit-1.7.10'
 }
+
+[compileServerJava, compileClientJava].each {
+	it.options.encoding = 'UTF-8'
+	it.sourceCompatibility = '1.8'
+	it.targetCompatibility = '1.8'
+}
+
+task generateServerSources(type: Sync) {
+	from 'src/main/java'
+	into "$buildDir/generated/server/java"
+	doLast {
+		File coreFile = file("$buildDir/generated/server/java/cofh/CoFHCore.java")
+		String source = coreFile.getText('UTF-8')
+		String forgeDependency = 'required-after:Forge@[10.13.4.1448,10.14);'
+		if (!source.contains(forgeDependency))
+			throw new GradleException('Could not add the EventHelper server dependency to CoFHCore.java')
+		source = source.replace(forgeDependency, forgeDependency + 'required-after:EventHelper;')
+		if (!source.contains('required-after:EventHelper;'))
+			throw new GradleException('CoFHCore server sources do not require EventHelper')
+		coreFile.setText(source, 'UTF-8')
+	}
+}
+
+task generateClientSources(type: Sync) {
+	from 'src/main/java'
+	into "$buildDir/generated/client/java"
+}
+
+// Upstream entrypoints and CoFHProps live in local source JARs rather than
+// this patch repository. Compile clean copies with the obsolete updater code,
+// setting and URLs removed; retain version-range helpers needed by Forge.
+def updateFreeSources = [
+	[
+		archive: 'lib/CoFHCore-[1.7.10]3.1.4-329-dev-sources.jar',
+		path: 'cofh/core/CoFHProps.java',
+		removals: [
+			[regex: /(?m)^[ \t]*public static final String DOWNLOAD_URL = "[^"]*";\r?\n/, label: 'obsolete downloads URL field'],
+			[regex: /(?m)^[ \t]*public static boolean enableUpdateNotice;\r?\n/, label: 'update-notification setting field'],
+			[regex: /(?m)^[ \t]*enableUpdateNotice = true;\r?\n/, label: 'update-notification setting default']
+		],
+		absent: ['DOWNLOAD_URL', 'enableUpdateNotice', 'teamcofh.com/downloads/']
+	],
+	[
+		archive: 'lib/ThermalFoundation-[1.7.10]1.2.6-118-dev-sources.jar',
+		path: 'cofh/thermalfoundation/ThermalFoundation.java',
+		removals: [
+			[regex: /(?m)^[ \t]*import cofh\.mod\.updater\.UpdateManager;\r?\n/, label: 'UpdateManager import'],
+			[regex: /(?m)^[ \t]*public static final String releaseURL = "[^"]*";\r?\n/, label: 'obsolete release URL field'],
+			[regex: /(?m)^[ \t]*UpdateManager\.registerUpdater\(new UpdateManager\(this, "[^"]+", "[^"]+"\)\);\r?\n/, label: 'automatic updater registration']
+		],
+		absent: ['UpdateManager', 'CoFH/VERSION', 'releaseURL']
+	],
+	[
+		archive: 'lib/ThermalExpansion-[1.7.10]4.1.5-248-dev-sources.jar',
+		path: 'cofh/thermalexpansion/ThermalExpansion.java',
+		removals: [
+			[regex: /(?m)^[ \t]*import cofh\.mod\.updater\.UpdateManager;\r?\n/, label: 'UpdateManager import'],
+			[regex: /(?m)^[ \t]*public static final String releaseURL = "[^"]*";\r?\n/, label: 'obsolete release URL field'],
+			[regex: /(?m)^[ \t]*UpdateManager\.registerUpdater\(new UpdateManager\(this, "[^"]+", "[^"]+"\)\);\r?\n/, label: 'automatic updater registration']
+		],
+		absent: ['UpdateManager', 'CoFH/VERSION', 'releaseURL']
+	],
+	[
+		archive: 'lib/ThermalDynamics-[1.7.10]1.2.1-172-dev-sources.jar',
+		path: 'cofh/thermaldynamics/ThermalDynamics.java',
+		removals: [
+			[regex: /(?m)^[ \t]*import cofh\.mod\.updater\.UpdateManager;\r?\n/, label: 'UpdateManager import'],
+			[regex: /(?m)^[ \t]*public static final String releaseURL = "[^"]*";\r?\n/, label: 'obsolete release URL field'],
+			[regex: /(?m)^[ \t]*UpdateManager\.registerUpdater\(new UpdateManager\(this, "[^"]+", "[^"]+"\)\);\r?\n/, label: 'automatic updater registration']
+		],
+		absent: ['UpdateManager', 'CoFH/VERSION', 'releaseURL']
+	]
+]
+
+task generateUpdateFreeSources(type: Sync) {
+	updateFreeSources.each { entry ->
+		from(zipTree(file(entry.archive))) { include entry.path }
+	}
+	into "$buildDir/generated/upstream-mods/java"
+	doLast {
+		updateFreeSources.each { entry ->
+			File sourceFile = file("$buildDir/generated/upstream-mods/java/${entry.path}")
+			if (!sourceFile.isFile())
+				throw new GradleException("Missing upstream source: ${entry.path}")
+			String source = sourceFile.getText('UTF-8')
+			entry.removals.each { strip ->
+				def pattern = java.util.regex.Pattern.compile(strip.regex.toString())
+				def matcher = pattern.matcher(source)
+				int matches = 0
+				while (matcher.find()) matches++
+				if (matches != 1)
+					throw new GradleException("Expected one ${strip.label} in ${entry.path}, found ${matches}")
+				source = pattern.matcher(source).replaceFirst('')
+			}
+			entry.absent.each { marker ->
+				if (source.contains(marker))
+					throw new GradleException("Legacy update-check marker ${marker} remains in ${entry.path}")
+			}
+			sourceFile.setText(source, 'UTF-8')
+		}
+	}
+}
+
+compileServerJava.dependsOn generateServerSources, generateUpdateFreeSources
+compileClientJava.dependsOn generateClientSources, generateUpdateFreeSources
+
+// The normal `jar` task is kept as an empty placeholder because ForgeGradle
+// 1.2's global `reobf` task is wired to it by the plugin. Actual release JARs
+// are assembled below from the four local production JARs and reobfuscated
+// overlay classes.
+jar {
+	destinationDir = file("$buildDir/legacy-empty")
+	archiveName = 'ThermalMods-empty.jar'
+}
+
+// Per-component overlays contain only classes owned by that upstream mod.
+// Related CoFHCore and Minecraft compatibility patches are kept with CoFHCore.
+def components = [
+	cofhcore: [
+		taskKey: 'CoFHCore',
+		mainClass: 'cofh/CoFHCore.class',
+		baseJar: 'lib/CoFHCore-[1.7.10]3.1.4-329.jar',
+		upstreamVersion: '3.1.4-329',
+		baseExcludes: ['cofh/mod/updater/UpdateManager*.class', 'cofh/mod/updater/UpdateCheckThread*.class', 'cofh/CoFHCore.class'],
+		includes: [
+			'cofh/CoFHCore*.class', 'cofh/asm/**', 'cofh/asmhooks/**',
+			'cofh/api/energy/ItemEnergyContainer*.class', 'cofh/core/**',
+			'cofh/lib/**', 'com/gamerforea/cofh/**',
+			'com/gamerforea/eventhelper/**', 'net/minecraft/**'
+		]
+	],
+	thermalfoundation: [
+		taskKey: 'ThermalFoundation',
+		mainClass: 'cofh/thermalfoundation/ThermalFoundation.class',
+		baseJar: 'lib/ThermalFoundation-[1.7.10]1.2.6-118.jar',
+		upstreamVersion: '1.2.6-118',
+		baseExcludes: [],
+		includes: ['cofh/thermalfoundation/**']
+	],
+	thermalexpansion: [
+		taskKey: 'ThermalExpansion',
+		mainClass: 'cofh/thermalexpansion/ThermalExpansion.class',
+		baseJar: 'lib/ThermalExpansion-[1.7.10]4.1.5-248.jar',
+		upstreamVersion: '4.1.5-248',
+		baseExcludes: [],
+		includes: ['cofh/thermalexpansion/**']
+	],
+	thermaldynamics: [
+		taskKey: 'ThermalDynamics',
+		mainClass: 'cofh/thermaldynamics/ThermalDynamics.class',
+		baseJar: 'lib/ThermalDynamics-[1.7.10]1.2.1-172.jar',
+		upstreamVersion: '1.2.1-172',
+		baseExcludes: [],
+		includes: ['cofh/thermaldynamics/**']
+	]
+]
+
+// Preserve every original manifest attribute and section before adding our
+// release metadata. Forge's coremod and AT headers therefore survive repacking.
+def baseManifestData = { File jarFile ->
+	def jar = new java.util.jar.JarFile(jarFile)
+	try {
+		def originalManifest = jar.manifest
+		if (originalManifest == null)
+			throw new GradleException("Missing manifest in base JAR ${jarFile}")
+		def mainAttributes = [:]
+		originalManifest.mainAttributes.each { key, value -> mainAttributes[key.toString()] = value.toString() }
+		def sections = [:]
+		originalManifest.entries.each { sectionName, sectionAttributes ->
+			def attributes = [:]
+			sectionAttributes.each { key, value -> attributes[key.toString()] = value.toString() }
+			sections[sectionName] = attributes
+		}
+		return [main: mainAttributes, sections: sections]
+	}
+	finally {
+		jar.close()
+	}
+}
+
+// Get final (already reobfuscated) class entry names so base classes with the
+// same paths are removed before the overlay is added.
+def classPathsInJar = { File jarFile ->
+	def zip = new java.util.zip.ZipFile(jarFile)
+	try {
+		def paths = []
+		def entries = zip.entries()
+		while (entries.hasMoreElements()) {
+			def entry = entries.nextElement()
+			if (!entry.directory && entry.name.endsWith('.class'))
+				paths << entry.name
+		}
+		return paths
+	}
+	finally {
+		zip.close()
+	}
+}
+
+def variants = [client: sourceSets.client, server: sourceSets.server]
+def releaseTasks = []
+def reobfTask = tasks.getByName('reobf')
+task prepareReleaseOutput(type: Delete) {
+	delete "$buildDir/releases"
+}
+
+variants.each { side, sourceSet ->
+	components.each { componentId, spec ->
+		String overlayTaskName = "${side}${spec.taskKey}OverlayJar"
+		String compileTaskName = side == 'client' ? 'compileClientJava' : 'compileServerJava'
+		File baseJar = file(spec.baseJar)
+		if (!baseJar.isFile())
+			throw new GradleException("Missing base mod JAR: ${baseJar}")
+
+		def sourceManifest = baseManifestData(baseJar)
+		Jar overlayTask = tasks.create(name: overlayTaskName, type: Jar) {
+			dependsOn compileTaskName
+			from(sourceSet.output.classesDir) {
+				spec.includes.each { include it }
+			}
+			destinationDir = file("$buildDir/overlays/$side")
+			archiveName = "${spec.taskKey}-${releaseVersion}-${side}-overlay.jar"
+		}
+
+		// Register custom overlay archives with ForgeGradle 1.2's single reobf
+		// task. It maps compiled MCP names back to Minecraft 1.7.10 production names.
+		reobfTask.reobf(overlayTask) { artifactSpec ->
+			artifactSpec.setClasspath(sourceSet.compileClasspath)
+		}
+
+		String finalTaskName = "release${side.capitalize()}${spec.taskKey}Jar"
+		List<String> overriddenClassPaths = []
+		Jar finalJar = tasks.create(name: finalTaskName, type: Jar) {
+			dependsOn reobfTask, prepareReleaseOutput
+			doFirst {
+				overriddenClassPaths.clear()
+				overriddenClassPaths.addAll(classPathsInJar(overlayTask.archivePath))
+			}
+			from(zipTree(baseJar)) {
+				exclude 'META-INF/MANIFEST.MF'
+				spec.baseExcludes.each { exclude it }
+				eachFile { details ->
+					if (overriddenClassPaths.contains(details.path))
+						details.exclude()
+				}
+			}
+			from(zipTree(overlayTask.archivePath)) {
+				exclude 'META-INF/MANIFEST.MF'
+			}
+			destinationDir = file("$buildDir/releases")
+			archiveName = "${spec.taskKey}-${releaseVersion}-${side}.jar"
+			duplicatesStrategy = 'exclude'
+			manifest.attributes(sourceManifest.main)
+			sourceManifest.sections.each { sectionName, attributes ->
+				manifest.attributes(attributes, sectionName)
+			}
+			manifest.attributes(
+				'ThermalMods-Release': releaseVersion,
+				'ThermalMods-Upstream-Version': spec.upstreamVersion,
+				'ThermalMods-Side': side,
+				'ThermalMods-EventHelper-Required': String.valueOf(side == 'server')
+			)
+		}
+		releaseTasks << finalJar
+	}
+}
+
+task assembleRelease {
+	group = 'build'
+	description = "Builds eight full client/server release JARs (${releaseVersion})."
+	dependsOn releaseTasks
+}
+
+task verifyReleaseArtifacts {
+	group = 'verification'
+	description = 'Checks that all eight full JARs and their side-specific metadata were produced.'
+	doLast {
+		if (releaseTasks.size() != 8)
+			throw new GradleException("Expected eight release tasks, found ${releaseTasks.size()}")
+
+		def expectedNames = []
+		variants.each { side, sourceSet ->
+			components.each { componentId, spec -> expectedNames << "${spec.taskKey}-${releaseVersion}-${side}.jar" }
+		}
+		def actualNames = releaseTasks.collect { it.archiveName }
+		if (actualNames.toSet() != expectedNames.toSet())
+			throw new GradleException("Release task names do not match the eight expected artifacts: ${actualNames}")
+
+		releaseTasks.each { archiveTask ->
+			File artifact = archiveTask.archivePath
+			if (!artifact.isFile() || artifact.length() == 0L)
+				throw new GradleException("Release artifact was not produced: ${artifact}")
+
+			def jarFile = new java.util.jar.JarFile(artifact)
+			try {
+				def attributes = jarFile.manifest.mainAttributes
+				String side = artifact.name.endsWith('-server.jar') ? 'server' : 'client'
+				if (attributes.getValue('ThermalMods-Release') != releaseVersion)
+					throw new GradleException("Incorrect release metadata in ${artifact.name}")
+				if (attributes.getValue('ThermalMods-Side') != side)
+					throw new GradleException("Incorrect client/server metadata in ${artifact.name}")
+				if (attributes.getValue('ThermalMods-EventHelper-Required') != String.valueOf(side == 'server'))
+					throw new GradleException("Incorrect EventHelper metadata in ${artifact.name}")
+				def component = components.values().find { artifact.name.startsWith("${it.taskKey}-") }
+				if (component == null || jarFile.getEntry(component.mainClass) == null)
+					throw new GradleException("The full upstream mod class is missing from ${artifact.name}")
+				def obsoleteUpdaterClasses = [
+					'cofh/mod/updater/UpdateManager.class',
+					'cofh/mod/updater/UpdateCheckThread.class'
+				]
+				def forbiddenUpdaterMarkers = [
+					'UpdateManager', 'UpdateCheckThread', 'registerUpdater', 'releaseURL',
+					'raw.github.com/CoFH/VERSION/', 'raw.github.com/skyboy/',
+					'teamcofh.com/downloads/', 'EnableUpdateNotifications',
+					'enableUpdateNotice', 'DOWNLOAD_URL'
+				]
+				def entries = jarFile.entries()
+				while (entries.hasMoreElements()) {
+					def entry = entries.nextElement()
+					if (obsoleteUpdaterClasses.contains(entry.name))
+						throw new GradleException("Legacy automatic updater class remains in ${artifact.name}: ${entry.name}")
+					if (!entry.directory && entry.name.endsWith('.class')) {
+						def classStream = jarFile.getInputStream(entry)
+						String classData
+						try {
+							classData = new String(classStream.bytes, 'ISO-8859-1')
+						}
+						finally {
+							classStream.close()
+						}
+						forbiddenUpdaterMarkers.each { marker ->
+							if (classData.contains(marker))
+								throw new GradleException("Legacy automatic update-check marker ${marker} remains in ${artifact.name}:${entry.name}")
+						}
+					}
+				}
+				if (jarFile.getEntry('com/gamerforea/eventhelper/EventHelper.class') != null)
+					throw new GradleException("EventHelper must not be bundled into ${artifact.name}")
+				if (artifact.name.startsWith('CoFHCore-')) {
+					if (attributes.getValue('FMLCorePlugin') != 'cofh.asm.LoadingPlugin' || attributes.getValue('FMLCorePluginContainsFMLMod') != 'true')
+					throw new GradleException("CoFHCore coremod manifest metadata is missing from ${artifact.name}")
+					if ((side == 'client') != (jarFile.getEntry('com/gamerforea/eventhelper/util/EventUtils.class') != null))
+					throw new GradleException("Client EventHelper no-op stubs are missing or leaked into ${artifact.name}")
+				}
+				if (artifact.name.startsWith('ThermalDynamics-') && attributes.getValue('FMLAT') != 'tdynamics_at.cfg')
+					throw new GradleException("ThermalDynamics access-transformer metadata is missing from ${artifact.name}")
+			}
+			finally {
+				jarFile.close()
+			}
+		}
+
+		File serverCoreSource = file("$buildDir/generated/server/java/cofh/CoFHCore.java")
+		File clientCoreSource = file("$buildDir/generated/client/java/cofh/CoFHCore.java")
+		if (!serverCoreSource.isFile() || !serverCoreSource.getText('UTF-8').contains('required-after:EventHelper;'))
+			throw new GradleException('The CoFHCore server source does not declare the hard EventHelper dependency')
+		if (!clientCoreSource.isFile() || clientCoreSource.getText('UTF-8').contains('required-after:EventHelper;'))
+			throw new GradleException('The CoFHCore client source must not declare an EventHelper dependency')
+	}
+}
+
+assembleRelease.finalizedBy verifyReleaseArtifacts
+
+// Make the standard lifecycle build release artifacts too.
+assemble.dependsOn assembleRelease
+defaultTasks 'assembleRelease'

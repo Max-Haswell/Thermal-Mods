@@ -1,0 +1,9 @@
+.gradle/
+build/
+__pycache__/
+*.py[cod]
+
+# Local editor/project state
+.idea/
+*.iml
+.DS_Store
