@@ -20,23 +20,26 @@ jobs:
       - name: Build and verify all eight release JARs
         shell: bash
         run: |
-          set -o pipefail
           log="$RUNNER_TEMP/thermal-mods-gradle.log"
-          ./gradlew assembleRelease --no-daemon 2>&1 | tee "$log"
-          result=${PIPESTATUS[0]}
-          if [[ "$result" -ne 0 ]]; then
+          if ./gradlew assembleRelease --no-daemon >"$log" 2>&1; then
+            tail -n 30 "$log"
+          else
+            result=$?
+            echo '::group::Gradle failure details'
+            tail -n 80 "$log"
+            echo '::endgroup::'
             {
               echo '### Gradle build failure excerpt'
               echo '```text'
               tail -n 80 "$log"
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
-            excerpt="$(tail -n 20 "$log" | tr '\n' ' ' | cut -c1-3000)"
+            excerpt="$(tail -n 12 "$log" | tr '\n' ' ' | cut -c1-2500)"
             excerpt="${excerpt//'%'/'%25'}"
             excerpt="${excerpt//$'\r'/'%0D'}"
-            printf '::error title=Gradle build failed::%s\n' "$excerpt"
+            printf '::error title=Gradle build failed::exit %s: %s\n' "$result" "$excerpt"
+            exit "$result"
           fi
-          exit "$result"
       - name: Upload release artifacts
         uses: actions/upload-artifact@v7
         with:
