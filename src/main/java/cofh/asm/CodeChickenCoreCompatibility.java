@@ -3,7 +3,6 @@ package cofh.asm;
 import cpw.mods.fml.common.FMLLog;
 import cpw.mods.fml.relauncher.FMLLaunchHandler;
 import cpw.mods.fml.relauncher.Side;
-import net.minecraft.launchwrapper.Launch;
 import org.apache.logging.log4j.Level;
 
 import java.lang.reflect.Field;
@@ -11,10 +10,9 @@ import java.util.Iterator;
 import java.util.List;
 
 /**
- * Avoids CodeChickenCore's interactive MCP workspace setup on production
- * dedicated servers. CodeChickenCore 1.5.3-GTNH can enqueue CCCDeobfPlugin
- * when ccc.dev.deobfuscate is enabled; that plugin opens an MCP mapping chooser
- * during injection before checking whether the runtime is a production server.
+ * Avoids CodeChickenCore's interactive MCP workspace setup on dedicated
+ * servers. Its queued CCCDeobfPlugin can open the mapping chooser before it
+ * determines whether it is running in a production environment.
  */
 public final class CodeChickenCoreCompatibility
 {
@@ -26,60 +24,69 @@ public final class CodeChickenCoreCompatibility
 	{
 	}
 
-	public static void suppressMcpPluginOnProductionServer()
+	public static boolean isMcpRemapperOverrideEnabled()
 	{
-		if (Boolean.getBoolean(OVERRIDE_PROPERTY) || FMLLaunchHandler.side() != Side.SERVER)
+		return Boolean.getBoolean(OVERRIDE_PROPERTY);
+	}
+
+	public static void suppressMcpPluginOnDedicatedServer()
+	{
+		if (isMcpRemapperOverrideEnabled() || FMLLaunchHandler.side() != Side.SERVER)
 			return;
 
 		try
 		{
 			Class<?> managerClass = Class.forName(COREMOD_MANAGER, false, CodeChickenCoreCompatibility.class.getClassLoader());
-			if (isDeobfuscatedEnvironment(managerClass))
-				return;
-
-			Field pluginsField = managerClass.getDeclaredField("loadPlugins");
+			Field pluginsField = findField(managerClass, "loadPlugins");
+			if (pluginsField == null)
+				throw new NoSuchFieldException(COREMOD_MANAGER + ".loadPlugins");
 			pluginsField.setAccessible(true);
 			Object pluginsObject = pluginsField.get(null);
 			if (!(pluginsObject instanceof List))
 				return;
 
-			Field nameField = null;
 			int removed = 0;
 			Iterator<?> plugins = ((List<?>) pluginsObject).iterator();
 			while (plugins.hasNext())
 			{
 				Object plugin = plugins.next();
-				if (plugin == null)
-					continue;
-				if (nameField == null || !nameField.getDeclaringClass().isInstance(plugin))
-				{
-					nameField = plugin.getClass().getDeclaredField("name");
-					nameField.setAccessible(true);
-				}
-				if (DEOBF_PLUGIN_NAME.equals(nameField.get(plugin)))
+				if (plugin != null && DEOBF_PLUGIN_NAME.equals(readPluginName(plugin)))
 				{
 					plugins.remove();
 					removed++;
 				}
 			}
 
-			if (removed > 0)
-				FMLLog.log(Level.INFO, "[CoFHCore] Skipped CodeChickenCore's MCP workspace remapper on a production dedicated server. Set -D" + OVERRIDE_PROPERTY + "=true to opt in.", new Object[0]);
+			FMLLog.log(Level.INFO, "[CoFHCore] Dedicated-server MCP queue guard removed " + removed + " pending CodeChickenCore remapper(s). Set -D" + OVERRIDE_PROPERTY + "=true to opt in.", new Object[0]);
 		}
 		catch (Exception error)
 		{
-			FMLLog.log(Level.WARN, "[CoFHCore] Could not inspect CodeChickenCore's injected MCP plugin: " + error, new Object[0]);
+			FMLLog.log(Level.WARN, "[CoFHCore] Could not inspect CodeChickenCore's pending MCP plugin: " + error, new Object[0]);
 		}
 	}
 
-	private static boolean isDeobfuscatedEnvironment(Class<?> managerClass) throws Exception
+	private static String readPluginName(Object plugin) throws IllegalAccessException
 	{
-		Object blackboardFlag = Launch.blackboard == null ? null : Launch.blackboard.get("fml.deobfuscatedEnvironment");
-		if (blackboardFlag instanceof Boolean)
-			return ((Boolean) blackboardFlag).booleanValue();
+		Field nameField = findField(plugin.getClass(), "name");
+		if (nameField == null)
+			return null;
+		nameField.setAccessible(true);
+		Object name = nameField.get(plugin);
+		return name instanceof String ? (String) name : null;
+	}
 
-		Field environmentField = managerClass.getDeclaredField("deobfuscatedEnvironment");
-		environmentField.setAccessible(true);
-		return environmentField.getBoolean(null);
+	private static Field findField(Class<?> type, String name)
+	{
+		for (Class<?> current = type; current != null; current = current.getSuperclass())
+		{
+			try
+			{
+				return current.getDeclaredField(name);
+			}
+			catch (NoSuchFieldException ignored)
+			{
+			}
+		}
+		return null;
 	}
 }

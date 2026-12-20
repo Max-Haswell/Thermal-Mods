@@ -10,7 +10,9 @@ import cpw.mods.fml.common.*;
 import cpw.mods.fml.common.discovery.ASMDataTable;
 import cpw.mods.fml.common.event.FMLConstructionEvent;
 import cpw.mods.fml.relauncher.FMLInjectionData;
+import cpw.mods.fml.relauncher.FMLLaunchHandler;
 import cpw.mods.fml.relauncher.IFMLCallHook;
+import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.IFMLLoadingPlugin;
 import cpw.mods.fml.relauncher.IFMLLoadingPlugin.SortingIndex;
 import cpw.mods.fml.relauncher.IFMLLoadingPlugin.TransformerExclusions;
@@ -160,11 +162,26 @@ public class LoadingPlugin implements IFMLLoadingPlugin
 		return LoadingPlugin.CoFHDummyContainer.class.getName();
 	}
 
+	private static boolean shouldInitializeMcpMappings()
+	{
+		if (CodeChickenCoreCompatibility.isMcpRemapperOverrideEnabled())
+			return true;
+
+		if (FMLLaunchHandler.side() == Side.SERVER)
+		{
+			if (!runtimeDeobfEnabled)
+				FMLLog.log(Level.WARN, "[CoFHCore] Suppressed MCP remapper on a dedicated server despite runtimeDeobfuscationEnabled=false. Set -Dcofh.enableCodeChickenMcpRemapper=true to opt in.", new Object[0]);
+			return false;
+		}
+
+		return !runtimeDeobfEnabled && !obfuscated;
+	}
+
 	@Override
 	public void injectData(Map<String, Object> var1)
 	{
 		runtimeDeobfEnabled = Boolean.TRUE.equals(var1.get("runtimeDeobfuscationEnabled"));
-		if (!runtimeDeobfEnabled)
+		if (shouldInitializeMcpMappings())
 		{
 			try
 			{
@@ -189,7 +206,7 @@ public class LoadingPlugin implements IFMLLoadingPlugin
 		minecraftDir = (File) FMLInjectionData.data()[6];
 		loader = Launch.classLoader;
 		// FML discovers the sorted CodeChickenCore JAR first, so its queued plugin is present here.
-		CodeChickenCoreCompatibility.suppressMcpPluginOnProductionServer();
+		CodeChickenCoreCompatibility.suppressMcpPluginOnDedicatedServer();
 		attemptClassLoad("cofh.asm.CoFHClassTransformer", "Failed to find Class Transformer! Critical Issue!");
 		ASMInit.init();
 	}

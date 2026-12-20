@@ -665,9 +665,9 @@ task verifyReleaseArtifacts {
 						}
 						if (entry.name == obfMappingClass && !classData.contains('fml.deobfuscatedEnvironment'))
 							throw new GradleException("The CoFH MCP remapper must use Forge's deobfuscation mode in ${artifact.name}")
-						if (entry.name == loadingPluginClass && (!classData.contains('CodeChickenCoreCompatibility') || !classData.contains('suppressMcpPluginOnProductionServer')))
-							throw new GradleException("The CodeChickenCore MCP compatibility hook is not wired into ${artifact.name}")
-						if (entry.name == codeChickenCompatClass && (!classData.contains('CCCDeobfPlugin') || !classData.contains('fml.deobfuscatedEnvironment') || !classData.contains('FMLLaunchHandler') || !classData.contains('SERVER') || !classData.contains('cofh.enableCodeChickenMcpRemapper')))
+						if (entry.name == loadingPluginClass && (!classData.contains('CodeChickenCoreCompatibility') || !classData.contains('suppressMcpPluginOnDedicatedServer') || !classData.contains('shouldInitializeMcpMappings') || !classData.contains('FMLLaunchHandler') || !classData.contains('SERVER') || !classData.contains('isMcpRemapperOverrideEnabled')))
+							throw new GradleException("The dedicated-server MCP guards are not wired into ${artifact.name}")
+						if (entry.name == codeChickenCompatClass && (!classData.contains('CCCDeobfPlugin') || !classData.contains('FMLLaunchHandler') || !classData.contains('SERVER') || !classData.contains('cofh.enableCodeChickenMcpRemapper')))
 							throw new GradleException("The CodeChickenCore compatibility helper is missing its target/runtime guard in ${artifact.name}")
 						if (entry.name == eventConfigClass && !classData.contains('useFastDuctChunkUnloadCheck'))
 							throw new GradleException("The CoFH EventConfig duct compatibility field is missing from ${artifact.name}")
@@ -720,16 +720,17 @@ task verifyReleaseArtifacts {
 			String loadingPluginText = loadingPluginSource.getText('UTF-8')
 			int injectDataIndex = loadingPluginText.indexOf('public void injectData(')
 			int runtimeModeIndex = loadingPluginText.indexOf('runtimeDeobfEnabled = Boolean.TRUE.equals')
-			int runtimeGuardIndex = loadingPluginText.indexOf('if (!runtimeDeobfEnabled)', runtimeModeIndex)
+			int runtimeGuardIndex = loadingPluginText.indexOf('if (shouldInitializeMcpMappings())', runtimeModeIndex)
+			int mcpPolicyIndex = loadingPluginText.indexOf('private static boolean shouldInitializeMcpMappings()')
 			int loaderAssignmentIndex = loadingPluginText.indexOf('loader = Launch.classLoader;')
-			int compatibilitySuppressionIndex = loadingPluginText.indexOf('CodeChickenCoreCompatibility.suppressMcpPluginOnProductionServer();')
+			int compatibilitySuppressionIndex = loadingPluginText.indexOf('CodeChickenCoreCompatibility.suppressMcpPluginOnDedicatedServer();')
 			int existingTransformerLoadIndex = loadingPluginText.indexOf('attemptClassLoad("cofh.asm.CoFHClassTransformer"')
 			String obfMapperInitialization = 'ObfMapping.loadMCPRemapper();'
 			int obfMapperInitializationIndex = loadingPluginText.indexOf(obfMapperInitialization)
 			String mcpInitialization = 'CoFHAccessTransformer.initForDeobf();'
 			int mcpInitializationIndex = loadingPluginText.indexOf(mcpInitialization)
-			if (!loadingPluginText.contains('@IFMLLoadingPlugin.MCVersion(') || !loadingPluginText.contains('obfuscated = !Boolean.TRUE.equals(Launch.blackboard.get("fml.deobfuscatedEnvironment"));') || injectDataIndex < 0 || runtimeModeIndex <= injectDataIndex || runtimeGuardIndex <= runtimeModeIndex || obfMapperInitializationIndex <= runtimeGuardIndex || mcpInitializationIndex <= obfMapperInitializationIndex || obfMapperInitializationIndex != loadingPluginText.lastIndexOf(obfMapperInitialization) || mcpInitializationIndex != loadingPluginText.lastIndexOf(mcpInitialization) || loaderAssignmentIndex < 0 || compatibilitySuppressionIndex <= loaderAssignmentIndex || compatibilitySuppressionIndex != loadingPluginText.lastIndexOf('CodeChickenCoreCompatibility.suppressMcpPluginOnProductionServer();') || existingTransformerLoadIndex <= compatibilitySuppressionIndex)
-				throw new GradleException('CoFHCore startup must initialize MCP mappings after Forge mode detection and suppress CodeChickenCore before transformer loading')
+			if (!loadingPluginText.contains('@IFMLLoadingPlugin.MCVersion(') || !loadingPluginText.contains('obfuscated = !Boolean.TRUE.equals(Launch.blackboard.get("fml.deobfuscatedEnvironment"));') || !loadingPluginText.contains('FMLLaunchHandler.side() == Side.SERVER') || !loadingPluginText.contains('CodeChickenCoreCompatibility.isMcpRemapperOverrideEnabled()') || injectDataIndex < 0 || runtimeModeIndex <= injectDataIndex || runtimeGuardIndex <= runtimeModeIndex || mcpPolicyIndex < 0 || obfMapperInitializationIndex <= runtimeGuardIndex || mcpInitializationIndex <= obfMapperInitializationIndex || obfMapperInitializationIndex != loadingPluginText.lastIndexOf(obfMapperInitialization) || mcpInitializationIndex != loadingPluginText.lastIndexOf(mcpInitialization) || loaderAssignmentIndex < 0 || compatibilitySuppressionIndex <= loaderAssignmentIndex || compatibilitySuppressionIndex != loadingPluginText.lastIndexOf('CodeChickenCoreCompatibility.suppressMcpPluginOnDedicatedServer();') || existingTransformerLoadIndex <= compatibilitySuppressionIndex)
+				throw new GradleException('CoFHCore must disable MCP chooser initialization on dedicated servers by default and suppress CodeChickenCore before transformer loading')
 		}
 
 		File obfMappingSource = file("$buildDir/generated/upstream-mods/java/cofh/repack/codechicken/lib/asm/ObfMapping.java")
@@ -743,8 +744,8 @@ task verifyReleaseArtifacts {
 		if (!codeChickenCompatSource.isFile())
 			throw new GradleException('The CodeChickenCore MCP compatibility helper source is missing')
 		String codeChickenCompatText = codeChickenCompatSource.getText('UTF-8')
-		if (!codeChickenCompatText.contains('CCCDeobfPlugin') || !codeChickenCompatText.contains('fml.deobfuscatedEnvironment') || !codeChickenCompatText.contains('isDeobfuscatedEnvironment(managerClass)') || !codeChickenCompatText.contains('FMLLaunchHandler.side() != Side.SERVER') || !codeChickenCompatText.contains('Boolean.getBoolean(OVERRIDE_PROPERTY)') || !codeChickenCompatText.contains('plugins.remove()') || !codeChickenCompatText.contains('cofh.enableCodeChickenMcpRemapper'))
-			throw new GradleException('The CodeChickenCore compatibility hook must remove only the production dedicated-server MCP plugin and retain an opt-in override')
+		if (!codeChickenCompatText.contains('CCCDeobfPlugin') || !codeChickenCompatText.contains('FMLLaunchHandler.side() != Side.SERVER') || !codeChickenCompatText.contains('Boolean.getBoolean(OVERRIDE_PROPERTY)') || !codeChickenCompatText.contains('plugins.remove()') || !codeChickenCompatText.contains('findField(managerClass, "loadPlugins")') || !codeChickenCompatText.contains('cofh.enableCodeChickenMcpRemapper'))
+			throw new GradleException('The CodeChickenCore compatibility hook must suppress its pending MCP plugin on dedicated servers unless explicitly overridden')
 
 		File thermalDynamicsTileBaseSource = file('src/main/java/cofh/thermaldynamics/block/TileTDBase.java')
 		if (!thermalDynamicsTileBaseSource.isFile())
