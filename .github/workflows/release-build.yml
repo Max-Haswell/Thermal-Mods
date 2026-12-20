@@ -44,7 +44,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: thermal-mods-${{ github.sha }}
-          path: build/releases/*.jar
+          path: |
+            build/releases/*.jar
+            build/releases/release-metadata.properties
           if-no-files-found: error
           retention-days: 30
 
@@ -76,24 +78,43 @@ jobs:
             echo "::error::Expected eight JAR assets, found ${#jars[@]}"
             exit 1
           fi
-          core_client=(release-assets/CoFHCore-*-client.jar)
-          if [[ ${#core_client[@]} -ne 1 ]]; then
-            echo "::error::Could not determine the release version from the CoFHCore client JAR"
+          metadata=release-assets/release-metadata.properties
+          if [[ ! -f "$metadata" ]]; then
+            echo "::error::The build did not provide release-metadata.properties"
             exit 1
           fi
-          version="${core_client[0]#release-assets/CoFHCore-}"
-          version="${version%-client.jar}"
-          if [[ ! "$version" =~ ^1\.7\.10\.[0-9]+$ ]]; then
-            echo "::error::Unexpected release version: $version"
+          version="$(sed -n 's/^releaseTag=//p' "$metadata" | head -n 1)"
+          if [[ ! "$version" =~ ^v[1-9][0-9]*$ ]]; then
+            echo "::error::Unexpected release tag: $version"
             exit 1
           fi
-          change_count="$(awk '{ line=$0; sub(/^[[:space:]]+/, "", line); sub(/[[:space:]]+$/, "", line); if (length(line) && substr(line, 1, 1) != "#") count++ } END { print count + 0 }' release-changes.txt)"
-          expected_version="1.7.10.${change_count}"
-          if [[ "$version" != "$expected_version" ]]; then
-            echo "::error::Artifact version $version does not match release-changes.txt ($expected_version)"
+          ledger_version="$(sed -n 's/^# Release \(v[0-9][0-9]*\)$/\1/p' release-changes.txt | tail -n 1)"
+          if [[ "$version" != "$ledger_version" ]]; then
+            echo "::error::Artifact release tag $version does not match release-changes.txt ($ledger_version)"
+            exit 1
+          fi
+          mapfile -t expected_names < <(sed -n 's/^artifact=//p' "$metadata" | sort)
+          if [[ ${#expected_names[@]} -ne 8 ]]; then
+            echo "::error::Build metadata must enumerate the eight expected JAR filenames"
+            exit 1
+          fi
+          actual_names=()
+          for jar in "${jars[@]}"; do
+            actual_names+=("${jar#release-assets/}")
+          done
+          if ! diff -u <(printf '%s\n' "${expected_names[@]}") <(printf '%s\n' "${actual_names[@]}" | sort); then
+            echo "::error::JAR filenames do not match the per-mod versions recorded by the build"
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Format release notes in the v1 layout
+        run: >-
+          python3 scripts/generate_release_notes.py
+          --tag '${{ steps.release.outputs.version }}'
+          --repo '${{ github.repository }}'
+          --changes release-changes.txt
+          --assets release-assets
+          --output "$RUNNER_TEMP/release-notes.md"
       - name: Protect version tags and make retries idempotent
         id: tag-check
         env:
@@ -105,7 +126,7 @@ jobs:
           if git show-ref --verify --quiet "refs/tags/${version}"; then
             tagged_commit="$(git rev-parse "${version}^{commit}")"
             if [[ "$tagged_commit" != "$GITHUB_SHA" ]]; then
-              echo "::error::Release tag ${version} already points at a different commit. Add a release-changes.txt entry for the next logical version instead of overwriting a published release."
+              echo "::error::Release tag ${version} already points at a different commit. Add the next sequential '# Release vN' section to release-changes.txt instead of overwriting a published release."
               exit 1
             fi
             if gh release view "$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
@@ -131,6 +152,6 @@ jobs:
           gh release create '${{ steps.release.outputs.version }}' release-assets/*.jar
           --repo '${{ github.repository }}'
           --target '${{ github.sha }}'
-          --title 'Thermal Mods ${{ steps.release.outputs.version }}'
-          --generate-notes
+          --title 'Thermal Mods - ${{ steps.release.outputs.version }}'
+          --notes-file "$RUNNER_TEMP/release-notes.md"
           --latest

@@ -24,8 +24,16 @@ archivesBaseName = 'ThermalMods'
 // Gradle 2.14.1 is the newest Gradle 2.x release for the legacy ForgeGradle
 // 1.2 toolchain used by Minecraft 1.7.10. Build requires a Java 8 JDK.
 def changeLedger = file('release-changes.txt')
-def releaseChanges = changeLedger.exists() ? changeLedger.readLines('UTF-8').collect { it.trim() }.findAll { it && !it.startsWith('#') } : []
-def releaseVersion = "1.7.10.${releaseChanges.size()}"
+def changeLedgerLines = changeLedger.exists() ? changeLedger.readLines('UTF-8').collect { it.trim() } : []
+def releaseNumbers = []
+changeLedgerLines.each { line ->
+	def matcher = line =~ /^# Release v([0-9]+)$/
+	if (matcher.matches()) releaseNumbers << matcher[0][1].toInteger()
+}
+if (releaseNumbers.isEmpty() || releaseNumbers != (1..releaseNumbers.size()).toList())
+	throw new GradleException('release-changes.txt must contain sequential # Release v1, # Release v2, ... sections')
+def releaseNumber = releaseNumbers[-1]
+def releaseVersion = "v${releaseNumber}"
 version = releaseVersion
 
 minecraft {
@@ -280,6 +288,7 @@ jar {
 def components = [
 	cofhcore: [
 		taskKey: 'CoFHCore',
+		assetPrefix: 'CoFHCore',
 		mainClass: 'cofh/CoFHCore.class',
 		baseJar: 'lib/CoFHCore-[1.7.10]3.1.4-329.jar',
 		upstreamVersion: '3.1.4-329',
@@ -294,6 +303,7 @@ def components = [
 	],
 	thermalfoundation: [
 		taskKey: 'ThermalFoundation',
+		assetPrefix: 'Thermal.Foundation',
 		mainClass: 'cofh/thermalfoundation/ThermalFoundation.class',
 		baseJar: 'lib/ThermalFoundation-[1.7.10]1.2.6-118.jar',
 		upstreamVersion: '1.2.6-118',
@@ -302,6 +312,7 @@ def components = [
 	],
 	thermalexpansion: [
 		taskKey: 'ThermalExpansion',
+		assetPrefix: 'Thermal.Expansion',
 		mainClass: 'cofh/thermalexpansion/ThermalExpansion.class',
 		baseJar: 'lib/ThermalExpansion-[1.7.10]4.1.5-248.jar',
 		upstreamVersion: '4.1.5-248',
@@ -310,6 +321,7 @@ def components = [
 	],
 	thermaldynamics: [
 		taskKey: 'ThermalDynamics',
+		assetPrefix: 'Thermal.Dynamics',
 		mainClass: 'cofh/thermaldynamics/ThermalDynamics.class',
 		baseJar: 'lib/ThermalDynamics-[1.7.10]1.2.1-172.jar',
 		upstreamVersion: '1.2.1-172',
@@ -317,6 +329,16 @@ def components = [
 		includes: ['cofh/thermaldynamics/**']
 	]
 ]
+
+def incrementComponentVersion = { String baseVersion, int increment ->
+	def matcher = baseVersion =~ /^(.*-)([0-9]+)$/
+	if (!matcher.matches())
+		throw new GradleException("Component version must end in a numeric build counter: ${baseVersion}")
+	return "${matcher[0][1]}${matcher[0][2].toInteger() + increment}"
+}
+components.each { componentId, spec ->
+	spec.releaseBuildVersion = incrementComponentVersion(spec.upstreamVersion, releaseNumber - 1)
+}
 
 // Thermal Dynamics synthesizes duct sprites at runtime from the base texture
 // and the transparency mask. GTNH-Web-Map expects those atlas sprites as
@@ -465,7 +487,7 @@ variants.each { side, sourceSet ->
 				spec.includes.each { include it }
 			}
 			destinationDir = file("$buildDir/overlays/$side")
-			archiveName = "${spec.taskKey}-${releaseVersion}-${side}-overlay.jar"
+			archiveName = "${spec.assetPrefix}-v${spec.releaseBuildVersion}-${side}-overlay.jar"
 		}
 
 		// Register custom overlay archives with ForgeGradle 1.2's single reobf
@@ -498,7 +520,7 @@ variants.each { side, sourceSet ->
 				from("$buildDir/generated/thermaldynamics-webmap")
 			}
 			destinationDir = file("$buildDir/releases")
-			archiveName = "${spec.taskKey}-${releaseVersion}-${side}.jar"
+			archiveName = "${spec.assetPrefix}-v${spec.releaseBuildVersion}-${side}.jar"
 			duplicatesStrategy = 'exclude'
 			manifest.attributes(sourceManifest.main)
 			sourceManifest.sections.each { sectionName, attributes ->
@@ -507,6 +529,7 @@ variants.each { side, sourceSet ->
 			manifest.attributes(
 				'ThermalMods-Release': releaseVersion,
 				'ThermalMods-Upstream-Version': spec.upstreamVersion,
+				'ThermalMods-Component-Version': spec.releaseBuildVersion,
 				'ThermalMods-Side': side,
 				'ThermalMods-EventHelper-Required': String.valueOf(side == 'server')
 			)
@@ -530,7 +553,7 @@ task verifyReleaseArtifacts {
 
 		def expectedNames = []
 		variants.each { side, sourceSet ->
-			components.each { componentId, spec -> expectedNames << "${spec.taskKey}-${releaseVersion}-${side}.jar" }
+			components.each { componentId, spec -> expectedNames << "${spec.assetPrefix}-v${spec.releaseBuildVersion}-${side}.jar" }
 		}
 		def actualNames = releaseTasks.collect { it.archiveName }
 		if (actualNames.toSet() != expectedNames.toSet())
@@ -551,9 +574,11 @@ task verifyReleaseArtifacts {
 					throw new GradleException("Incorrect client/server metadata in ${artifact.name}")
 				if (attributes.getValue('ThermalMods-EventHelper-Required') != String.valueOf(side == 'server'))
 					throw new GradleException("Incorrect EventHelper metadata in ${artifact.name}")
-				def component = components.values().find { artifact.name.startsWith("${it.taskKey}-") }
+				def component = components.values().find { artifact.name.startsWith("${it.assetPrefix}-v") }
 				if (component == null || jarFile.getEntry(component.mainClass) == null)
 					throw new GradleException("The full upstream mod class is missing from ${artifact.name}")
+				if (attributes.getValue('ThermalMods-Upstream-Version') != component.upstreamVersion || attributes.getValue('ThermalMods-Component-Version') != component.releaseBuildVersion)
+					throw new GradleException("Incorrect base/component version metadata in ${artifact.name}")
 				String updaterCompatibilityClass = 'cofh/mod/updater/UpdateManager.class'
 				if (artifact.name.startsWith('CoFHCore-')) {
 					if (jarFile.getEntry(updaterCompatibilityClass) == null)
@@ -602,9 +627,9 @@ task verifyReleaseArtifacts {
 					if ((side == 'client') != (jarFile.getEntry('com/gamerforea/eventhelper/util/EventUtils.class') != null))
 					throw new GradleException("Client EventHelper no-op stubs are missing or leaked into ${artifact.name}")
 				}
-				if (artifact.name.startsWith('ThermalDynamics-') && attributes.getValue('FMLAT') != 'tdynamics_at.cfg')
+				if (artifact.name.startsWith('Thermal.Dynamics-v') && attributes.getValue('FMLAT') != 'tdynamics_at.cfg')
 					throw new GradleException("ThermalDynamics access-transformer metadata is missing from ${artifact.name}")
-				if (artifact.name.startsWith('ThermalDynamics-')) {
+				if (artifact.name.startsWith('Thermal.Dynamics-v')) {
 					def requiredWebMapSprites = []
 					webMapDuctSprites.each { sprite ->
 						if (sprite.raw) requiredWebMapSprites << "assets/thermaldynamics/textures/blocks/Duct_${sprite.name}.png"
@@ -627,6 +652,11 @@ task verifyReleaseArtifacts {
 			throw new GradleException('The CoFHCore server source does not declare the hard EventHelper dependency')
 		if (!clientCoreSource.isFile() || clientCoreSource.getText('UTF-8').contains('required-after:EventHelper;'))
 			throw new GradleException('The CoFHCore client source must not declare an EventHelper dependency')
+
+		File releaseMetadata = file("$buildDir/releases/release-metadata.properties")
+		def metadataLines = ["releaseTag=${releaseVersion}", "releaseNumber=${releaseNumber}"]
+		metadataLines.addAll(releaseTasks.collect { "artifact=${it.archiveName}" }.sort())
+		releaseMetadata.setText(metadataLines.join('\n') + '\n', 'UTF-8')
 	}
 }
 
