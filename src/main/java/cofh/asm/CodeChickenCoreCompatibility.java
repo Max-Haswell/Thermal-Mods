@@ -6,36 +6,44 @@ import cpw.mods.fml.relauncher.Side;
 import org.apache.logging.log4j.Level;
 
 import java.lang.reflect.Field;
+import java.util.AbstractList;
 import java.util.Iterator;
 import java.util.List;
 
 /**
- * Avoids CodeChickenCore's interactive MCP workspace setup on dedicated
- * servers. Its queued CCCDeobfPlugin can open the mapping chooser before it
- * determines whether it is running in a production environment.
+ * Prevents CodeChickenCore's optional MCP workspace setup from being queued on
+ * a dedicated server. CodeChickenCore adds CCCDeobfPlugin from its own plugin
+ * constructor, so a one-time queue scan alone can run too early.
  */
 public final class CodeChickenCoreCompatibility
 {
 	private static final String COREMOD_MANAGER = "cpw.mods.fml.relauncher.CoreModManager";
 	private static final String DEOBF_PLUGIN_NAME = "CCCDeobfPlugin";
+	private static final String CCC_DEOBF_PROPERTY = "ccc.dev.deobfuscate";
 	private static final String OVERRIDE_PROPERTY = "cofh.enableCodeChickenMcpRemapper";
 
 	private CodeChickenCoreCompatibility()
 	{
 	}
 
-	public static boolean isMcpRemapperOverrideEnabled()
-	{
-		return Boolean.getBoolean(OVERRIDE_PROPERTY);
-	}
-
 	public static void suppressMcpPluginOnDedicatedServer()
 	{
-		if (isMcpRemapperOverrideEnabled() || FMLLaunchHandler.side() != Side.SERVER)
+		if (Boolean.getBoolean(OVERRIDE_PROPERTY) || FMLLaunchHandler.side() != Side.SERVER)
 			return;
 
 		try
 		{
+			// CodeChickenCore checks this property when its plugin is constructed.
+			// Set it before that can happen, then guard against a later queue insertion too.
+			try
+			{
+				System.setProperty(CCC_DEOBF_PROPERTY, "false");
+			}
+			catch (SecurityException error)
+			{
+				FMLLog.log(Level.WARN, "[CoFHCore] Could not disable " + CCC_DEOBF_PROPERTY + ": " + error, new Object[0]);
+			}
+
 			Class<?> managerClass = Class.forName(COREMOD_MANAGER, false, CodeChickenCoreCompatibility.class.getClassLoader());
 			Field pluginsField = findField(managerClass, "loadPlugins");
 			if (pluginsField == null)
@@ -43,36 +51,47 @@ public final class CodeChickenCoreCompatibility
 			pluginsField.setAccessible(true);
 			Object pluginsObject = pluginsField.get(null);
 			if (!(pluginsObject instanceof List))
-				return;
+				throw new IllegalStateException(COREMOD_MANAGER + ".loadPlugins is not initialized");
 
+			List pluginsList = (List) pluginsObject;
 			int removed = 0;
-			Iterator<?> plugins = ((List<?>) pluginsObject).iterator();
+			Iterator<?> plugins = pluginsList.iterator();
 			while (plugins.hasNext())
 			{
-				Object plugin = plugins.next();
-				if (plugin != null && DEOBF_PLUGIN_NAME.equals(readPluginName(plugin)))
+				if (isMcpPlugin(plugins.next()))
 				{
 					plugins.remove();
 					removed++;
 				}
 			}
 
-			FMLLog.log(Level.INFO, "[CoFHCore] Dedicated-server MCP queue guard removed " + removed + " pending CodeChickenCore remapper(s). Set -D" + OVERRIDE_PROPERTY + "=true to opt in.", new Object[0]);
+			if (!(pluginsList instanceof McpPluginQueue))
+				pluginsField.set(null, new McpPluginQueue(pluginsList));
+
+			FMLLog.log(Level.INFO, "[CoFHCore] Dedicated-server MCP guard disabled " + CCC_DEOBF_PROPERTY + ", removed " + removed + " queued CodeChickenCore remapper(s), and will block late insertions. Set -D" + OVERRIDE_PROPERTY + "=true to opt in.", new Object[0]);
 		}
 		catch (Exception error)
 		{
-			FMLLog.log(Level.WARN, "[CoFHCore] Could not inspect CodeChickenCore's pending MCP plugin: " + error, new Object[0]);
+			FMLLog.log(Level.WARN, "[CoFHCore] Could not guard CodeChickenCore's MCP plugin queue: " + error, new Object[0]);
 		}
 	}
 
-	private static String readPluginName(Object plugin) throws IllegalAccessException
+	private static boolean isMcpPlugin(Object plugin)
 	{
-		Field nameField = findField(plugin.getClass(), "name");
-		if (nameField == null)
-			return null;
-		nameField.setAccessible(true);
-		Object name = nameField.get(plugin);
-		return name instanceof String ? (String) name : null;
+		if (plugin == null)
+			return false;
+		try
+		{
+			Field nameField = findField(plugin.getClass(), "name");
+			if (nameField == null)
+				return false;
+			nameField.setAccessible(true);
+			return DEOBF_PLUGIN_NAME.equals(nameField.get(plugin));
+		}
+		catch (Exception ignored)
+		{
+			return false;
+		}
 	}
 
 	private static Field findField(Class<?> type, String name)
@@ -88,5 +107,58 @@ public final class CodeChickenCoreCompatibility
 			}
 		}
 		return null;
+	}
+
+	private static final class McpPluginQueue extends AbstractList<Object>
+	{
+		private final List delegate;
+
+		private McpPluginQueue(List delegate)
+		{
+			this.delegate = delegate;
+		}
+
+		@Override
+		public Object get(int index)
+		{
+			return delegate.get(index);
+		}
+
+		@Override
+		public int size()
+		{
+			return delegate.size();
+		}
+
+		@Override
+		public void add(int index, Object element)
+		{
+			if (isMcpPlugin(element))
+			{
+				FMLLog.log(Level.INFO, "[CoFHCore] Blocked a late CodeChickenCore MCP plugin insertion on the dedicated server.", new Object[0]);
+				return;
+			}
+			delegate.add(index, element);
+			modCount++;
+		}
+
+		@Override
+		public Object set(int index, Object element)
+		{
+			if (isMcpPlugin(element))
+			{
+				FMLLog.log(Level.INFO, "[CoFHCore] Blocked a late CodeChickenCore MCP plugin insertion on the dedicated server.", new Object[0]);
+				return delegate.get(index);
+			}
+			return delegate.set(index, element);
+		}
+
+		@Override
+		public Object remove(int index)
+		{
+			Object removed = delegate.remove(index);
+			modCount++;
+			return removed;
+		}
 	}
 }
