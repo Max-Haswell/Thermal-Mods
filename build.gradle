@@ -214,7 +214,13 @@ def patchedUpstreamSources = [
 			[regex: /(?m)^[ \t]*if\(!var0\) \{\r?\n[ \t]*loadMCPRemapper\(\);\r?\n[ \t]*\}\r?\n/, label: 'eager MCP remapper initialization']
 		],
 		replacements: [
-			[from: 'var0 = Launch.classLoader.getClassBytes("net.minecraft.world.World") == null;', to: 'var0 = Launch.blackboard.get("fml.deobfuscatedEnvironment") instanceof Boolean ? !((Boolean) Launch.blackboard.get("fml.deobfuscatedEnvironment")).booleanValue() : Launch.classLoader.getClassBytes("net.minecraft.world.World") == null;', label: 'prefer Forge deobfuscation environment flag']
+			[from: 'var0 = Launch.classLoader.getClassBytes("net.minecraft.world.World") == null;', to: 'var0 = Launch.blackboard.get("fml.deobfuscatedEnvironment") instanceof Boolean ? !((Boolean) Launch.blackboard.get("fml.deobfuscatedEnvironment")).booleanValue() : Launch.classLoader.getClassBytes("net.minecraft.world.World") == null;', label: 'prefer Forge deobfuscation environment flag'],
+			[from: 'for(Map var6 : var3.values()) {', to: 'for(Object var6Object : var3.values()) {\n                  Map var6 = (Map)var6Object;', label: 'iterate raw field mappings with safe casts'],
+			[from: 'for(Entry var8 : var6.entrySet()) {', to: 'for(Object var8Object : var6.entrySet()) {\n                     Entry var8 = (Entry)var8Object;', label: 'iterate raw field entries with safe casts'],
+			[from: 'this.fields.put(var8.getValue(),', to: 'this.fields.put((String)var8.getValue(),', label: 'cast the raw field mapping name'],
+			[from: 'for(Map var11 : var4.values()) {', to: 'for(Object var11Object : var4.values()) {\n                  Map var11 = (Map)var11Object;', label: 'iterate raw method mappings with safe casts'],
+			[from: 'for(Entry var13 : var11.entrySet()) {', to: 'for(Object var13Object : var11.entrySet()) {\n                     Entry var13 = (Entry)var13Object;', label: 'iterate raw method entries with safe casts'],
+			[from: 'this.funcs.put(var13.getValue(),', to: 'this.funcs.put((String)var13.getValue(),', label: 'cast the raw method mapping name']
 		],
 		absent: ['if(!var0)']
 	],
@@ -709,8 +715,8 @@ task verifyReleaseArtifacts {
 		if (!obfMappingSource.isFile())
 			throw new GradleException('The patched upstream CoFH ObfMapping source is missing')
 		String obfMappingText = obfMappingSource.getText('UTF-8')
-		if (!obfMappingText.contains('Launch.blackboard.get("fml.deobfuscatedEnvironment")') || obfMappingText.contains('if(!var0)'))
-			throw new GradleException('CoFH ObfMapping must use Forge runtime mode and must not eagerly open the MCP picker')
+		if (!obfMappingText.contains('Launch.blackboard.get("fml.deobfuscatedEnvironment")') || obfMappingText.contains('if(!var0)') || !obfMappingText.contains('for(Object var6Object : var3.values())') || !obfMappingText.contains('for(Object var8Object : var6.entrySet())') || !obfMappingText.contains('this.fields.put((String)var8.getValue(),') || !obfMappingText.contains('for(Object var11Object : var4.values())') || !obfMappingText.contains('for(Object var13Object : var11.entrySet())') || !obfMappingText.contains('this.funcs.put((String)var13.getValue(),'))
+			throw new GradleException('CoFH ObfMapping must use Forge runtime mode, avoid eager MCP initialization, and safely compile raw mapping collections')
 
 		File releaseMetadata = file("$buildDir/releases/release-metadata.properties")
 		def metadataLines = ["releaseTag=${releaseVersion}", "releaseNumber=${releaseNumber}"]
