@@ -64,7 +64,7 @@ public class CoFHCore extends BaseMod
 	public static final String version_max = "1.7.10R3.2.0";
 	public static final String dependencies = "required-after:Forge@[10.13.4.1448,10.14);";
 	public static final String modGuiFactory = "cofh.core.gui.GuiConfigCoreFactory";
-	public static final String version_group = "required-after:CoFHCore@[1.7.10R3.1.4,1.7.10R3.2.0);";
+	public static final String version_group = "required-after:CoFHCore@[1.7.10R3.1.4,);";
 	@Instance("CoFHCore")
 	public static CoFHCore instance;
 	@SidedProxy(clientSide = "cofh.core.ProxyClient", serverSide = "cofh.core.Proxy")

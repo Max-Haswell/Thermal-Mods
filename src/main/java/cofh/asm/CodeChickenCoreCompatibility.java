@@ -26,9 +26,19 @@ public final class CodeChickenCoreCompatibility
 	{
 	}
 
+	public static boolean isMcpRemapperOverrideEnabled()
+	{
+		return Boolean.getBoolean(OVERRIDE_PROPERTY);
+	}
+
+	public static boolean shouldInitializeCoFHMcpMappings()
+	{
+		return FMLLaunchHandler.side() != Side.SERVER || isMcpRemapperOverrideEnabled();
+	}
+
 	public static void suppressMcpPluginOnDedicatedServer()
 	{
-		if (Boolean.getBoolean(OVERRIDE_PROPERTY) || FMLLaunchHandler.side() != Side.SERVER)
+		if (isMcpRemapperOverrideEnabled() || FMLLaunchHandler.side() != Side.SERVER)
 			return;
 
 		try
@@ -68,7 +78,7 @@ public final class CodeChickenCoreCompatibility
 			if (!(pluginsList instanceof McpPluginQueue))
 				pluginsField.set(null, new McpPluginQueue(pluginsList));
 
-			FMLLog.log(Level.INFO, "[CoFHCore] Dedicated-server MCP guard disabled " + CCC_DEOBF_PROPERTY + ", removed " + removed + " queued CodeChickenCore remapper(s), and will block late insertions. Set -D" + OVERRIDE_PROPERTY + "=true to opt in.", new Object[0]);
+			FMLLog.log(Level.INFO, "[CoFHCore] Dedicated-server policy set " + CCC_DEOBF_PROPERTY + "=false, removed " + removed + " queued CodeChickenCore remapper(s), and installed a late-insertion filter. Set -D" + OVERRIDE_PROPERTY + "=true to opt in.", new Object[0]);
 		}
 		catch (Exception error)
 		{

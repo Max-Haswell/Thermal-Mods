@@ -193,8 +193,8 @@ task generateClientSources(type: Sync) {
 }
 
 // Upstream classes live in local source JARs. Remove obsolete updater hooks,
-// preserve CoFHCore 3.1.4-329's MCP detection/initialization behavior, and apply
-// only the raw-collection casts required by current Java compilers.
+// preserve CoFHCore 3.1.4-329's client MCP behavior while disabling its own
+// mapping initialization on dedicated servers, and apply necessary source fixes.
 def patchedUpstreamSources = [
 	[
 		archive: 'lib/CoFHCore-[1.7.10]3.1.4-329-dev-sources.jar',
@@ -228,7 +228,10 @@ def patchedUpstreamSources = [
 			[regex: /(?m)^[ \t]*public static final String releaseURL = "[^"]*";\r?\n/, label: 'obsolete release URL field'],
 			[regex: /(?m)^[ \t]*UpdateManager\.registerUpdater\(new UpdateManager\(this, "[^"]+", "[^"]+"\)\);\r?\n/, label: 'automatic updater registration']
 		],
-		absent: ['UpdateManager', 'CoFH/VERSION', 'releaseURL']
+		replacements: [
+			[from: 'required-after:CoFHCore@[1.7.10R3.1.4,1.7.10R3.2.0);', to: 'required-after:CoFHCore@[1.7.10R3.1.4,);', expectedMatches: 2, label: 'CoFHCore minimum dependency range']
+		],
+		absent: ['UpdateManager', 'CoFH/VERSION', 'releaseURL', 'required-after:CoFHCore@[1.7.10R3.1.4,1.7.10R3.2.0);']
 	],
 	[
 		archive: 'lib/ThermalExpansion-[1.7.10]4.1.5-248-dev-sources.jar',
@@ -239,9 +242,10 @@ def patchedUpstreamSources = [
 			[regex: /(?m)^[ \t]*UpdateManager\.registerUpdater\(new UpdateManager\(this, "[^"]+", "[^"]+"\)\);\r?\n/, label: 'automatic updater registration']
 		],
 		replacements: [
-			[from: 'List var2 = var1.get();', to: 'List<MissingMapping> var2 = var1.get();', label: 'type the missing-mapping list']
+			[from: 'List var2 = var1.get();', to: 'List<MissingMapping> var2 = var1.get();', label: 'type the missing-mapping list'],
+			[from: 'required-after:CoFHCore@[1.7.10R3.1.4,1.7.10R3.2.0);', to: 'required-after:CoFHCore@[1.7.10R3.1.4,);', expectedMatches: 2, label: 'CoFHCore minimum dependency range']
 		],
-		absent: ['UpdateManager', 'CoFH/VERSION', 'releaseURL']
+		absent: ['UpdateManager', 'CoFH/VERSION', 'releaseURL', 'required-after:CoFHCore@[1.7.10R3.1.4,1.7.10R3.2.0);']
 	],
 	[
 		archive: 'lib/ThermalDynamics-[1.7.10]1.2.1-172-dev-sources.jar',
@@ -251,7 +255,10 @@ def patchedUpstreamSources = [
 			[regex: /(?m)^[ \t]*public static final String releaseURL = "[^"]*";\r?\n/, label: 'obsolete release URL field'],
 			[regex: /(?m)^[ \t]*UpdateManager\.registerUpdater\(new UpdateManager\(this, "[^"]+", "[^"]+"\)\);\r?\n/, label: 'automatic updater registration']
 		],
-		absent: ['UpdateManager', 'CoFH/VERSION', 'releaseURL']
+		replacements: [
+			[from: 'required-after:CoFHCore@[1.7.10R3.1.4,1.7.10R3.2.0);', to: 'required-after:CoFHCore@[1.7.10R3.1.4,);', expectedMatches: 2, label: 'CoFHCore minimum dependency range']
+		],
+		absent: ['UpdateManager', 'CoFH/VERSION', 'releaseURL', 'required-after:CoFHCore@[1.7.10R3.1.4,1.7.10R3.2.0);']
 	]
 ]
 
@@ -277,8 +284,9 @@ task generatePatchedUpstreamSources(type: Sync) {
 			}
 			(entry.replacements ?: []).each { replacement ->
 				int matches = source.split(java.util.regex.Pattern.quote(replacement.from), -1).length - 1
-				if (matches != 1)
-					throw new GradleException("Expected one ${replacement.label} in ${entry.path}, found ${matches}")
+				int expectedMatches = replacement.expectedMatches ?: 1
+				if (matches != expectedMatches)
+					throw new GradleException("Expected ${expectedMatches} ${replacement.label} occurrence(s) in ${entry.path}, found ${matches}")
 				source = source.replace(replacement.from, replacement.to)
 			}
 			entry.absent.each { marker ->
@@ -607,7 +615,11 @@ task verifyReleaseArtifacts {
 				String loadingPluginClass = 'cofh/asm/LoadingPlugin.class'
 				String codeChickenCompatClass = 'cofh/asm/CodeChickenCoreCompatibility.class'
 				String eventConfigClass = 'com/gamerforea/cofh/EventConfig.class'
+				String eventConfigCompatClass = 'cofh/thermaldynamics/util/EventConfigCompat.class'
 				String thermalDynamicsTileBaseClass = 'cofh/thermaldynamics/block/TileTDBase.class'
+				String thermalDynamicsTickHandlerClass = 'cofh/thermaldynamics/core/TickHandler.class'
+				String minimumCoFHCoreDependency = 'required-after:CoFHCore@[1.7.10R3.1.4,)'
+				String boundedCoFHCoreDependency = 'required-after:CoFHCore@[1.7.10R3.1.4,1.7.10R3.2.0);'
 				if (artifact.name.startsWith('CoFHCore-')) {
 					if (jarFile.getEntry(updateManagerClass) == null)
 						throw new GradleException("The no-op UpdateManager compatibility shim is missing from ${artifact.name}")
@@ -622,6 +634,10 @@ task verifyReleaseArtifacts {
 				} else if (jarFile.getEntry(updateManagerClass) != null || jarFile.getEntry(obfMappingClass) != null || jarFile.getEntry(loadingPluginClass) != null || jarFile.getEntry(codeChickenCompatClass) != null || jarFile.getEntry(eventConfigClass) != null) {
 					throw new GradleException("CoFHCore-only compatibility classes leaked into ${artifact.name}")
 				}
+				if (artifact.name.startsWith('Thermal.Dynamics-v') && jarFile.getEntry(eventConfigCompatClass) == null)
+					throw new GradleException("The ThermalDynamics EventConfig compatibility helper is missing from ${artifact.name}")
+				if (!artifact.name.startsWith('Thermal.Dynamics-v') && jarFile.getEntry(eventConfigCompatClass) != null)
+					throw new GradleException("The ThermalDynamics EventConfig compatibility helper leaked into ${artifact.name}")
 				def forbiddenThermalModsUpdateClasses = [
 					'cofh/mod/updater/ThermalModsUpdateChecker',
 					'cofh/mod/updater/ClientUpdateNotifier'
@@ -654,6 +670,10 @@ task verifyReleaseArtifacts {
 						finally {
 							classStream.close()
 						}
+						if (entry.name == component.mainClass && !artifact.name.startsWith('CoFHCore-') && (!classData.contains(minimumCoFHCoreDependency) || classData.contains(boundedCoFHCoreDependency)))
+							throw new GradleException("${artifact.name} must require CoFHCore 1.7.10R3.1.4 or newer without an upper version cap")
+						if (entry.name == component.mainClass && artifact.name.startsWith('CoFHCore-') && (!classData.contains(minimumCoFHCoreDependency) || classData.contains(boundedCoFHCoreDependency)))
+							throw new GradleException("${artifact.name} must not retain an upper CoFHCore version cap in its version_group metadata")
 						def markers = entry.name == updateManagerClass ? forbiddenNoOpShimMarkers : forbiddenLegacyUpdaterMarkers
 						markers.each { marker ->
 							if (classData.contains(marker))
@@ -661,14 +681,18 @@ task verifyReleaseArtifacts {
 						}
 						if (entry.name == obfMappingClass && (!classData.contains('getClassBytes') || !classData.contains('net.minecraft.world.World') || classData.contains('fml.deobfuscatedEnvironment')))
 							throw new GradleException("The CoFH MCP remapper no longer matches upstream 3.1.4-329 behavior in ${artifact.name}")
-						if (entry.name == loadingPluginClass && (!classData.contains('CodeChickenCoreCompatibility') || !classData.contains('suppressMcpPluginOnDedicatedServer') || !classData.contains('getClassBytes')))
-							throw new GradleException("The upstream 3.1.4-329 MCP startup path or late CodeChickenCore guard is missing from ${artifact.name}")
-						if (entry.name == codeChickenCompatClass && (!classData.contains('CCCDeobfPlugin') || !classData.contains('ccc.dev.deobfuscate') || !classData.contains('McpPluginQueue') || !classData.contains('cofh.enableCodeChickenMcpRemapper')))
+						if (entry.name == loadingPluginClass && (!classData.contains('CodeChickenCoreCompatibility') || !classData.contains('suppressMcpPluginOnDedicatedServer') || !classData.contains('shouldInitializeCoFHMcpMappings') || !classData.contains('Skipping its bundled MCP mapping initialization') || !classData.contains('getClassBytes')))
+							throw new GradleException("CoFHCore must suppress its own MCP mapping initialization on dedicated servers and retain the CodeChickenCore guard in ${artifact.name}")
+						if (entry.name == codeChickenCompatClass && (!classData.contains('CCCDeobfPlugin') || !classData.contains('ccc.dev.deobfuscate') || !classData.contains('McpPluginQueue') || !classData.contains('cofh.enableCodeChickenMcpRemapper') || !classData.contains('shouldInitializeCoFHMcpMappings')))
 							throw new GradleException("The CodeChickenCore compatibility helper does not guard early and late MCP plugin registration in ${artifact.name}")
-						if (entry.name == eventConfigClass && !classData.contains('useFastDuctChunkUnloadCheck'))
-							throw new GradleException("The CoFH EventConfig duct compatibility field is missing from ${artifact.name}")
-						if (entry.name == thermalDynamicsTileBaseClass && (!classData.contains('findFastDuctChunkUnloadCheckField') || !classData.contains('getBoolean') || !classData.contains('useFastDuctChunkUnloadCheck')))
-							throw new GradleException("ThermalDynamics must fall back safely when CoFHCore lacks the optional fast-duct setting in ${artifact.name}")
+						if (entry.name == eventConfigClass && (!classData.contains('useFastDuctChunkUnloadCheck') || !classData.contains('pipeBlackList') || !classData.contains('skipDuctTicksAmount')))
+							throw new GradleException("The CoFH EventConfig optional fields are missing from ${artifact.name}")
+						if (entry.name == eventConfigCompatClass && (!classData.contains('com.gamerforea.cofh.EventConfig') || !classData.contains('pipeBlackList') || !classData.contains('skipDuctTicksAmount') || !classData.contains('useFastDuctChunkUnloadCheck') || !classData.contains('getProtectionDomain')))
+							throw new GradleException("ThermalDynamics does not reflectively inspect and report the loaded EventConfig class in ${artifact.name}")
+						if (entry.name == thermalDynamicsTileBaseClass && (!classData.contains('EventConfigCompat') || classData.contains('pipeBlackList') || classData.contains('EventConfig.useFastDuctChunkUnloadCheck')))
+							throw new GradleException("ThermalDynamics still has direct links to optional EventConfig fields in ${artifact.name}")
+						if (entry.name == thermalDynamicsTickHandlerClass && (!classData.contains('getSkipDuctTicksAmount') || classData.contains('skipDuctTicksAmount')))
+							throw new GradleException("ThermalDynamics still has a direct link to the optional skipDuctTicksAmount field in ${artifact.name}")
 					}
 				}
 				if (jarFile.getEntry('com/gamerforea/eventhelper/EventHelper.class') != null)
@@ -708,6 +732,8 @@ task verifyReleaseArtifacts {
 		String clientCoreText = clientCoreSource.getText('UTF-8')
 		if (serverCoreText.contains('ThermalModsUpdateChecker') || clientCoreText.contains('ThermalModsUpdateChecker'))
 			throw new GradleException('CoFHCore source must not initialize or reference an automatic Thermal Mods update checker')
+		if (!serverCoreText.contains('version_group = "required-after:CoFHCore@[1.7.10R3.1.4,);";') || !clientCoreText.contains('version_group = "required-after:CoFHCore@[1.7.10R3.1.4,);";') || serverCoreText.contains('required-after:CoFHCore@[1.7.10R3.1.4,1.7.10R3.2.0);') || clientCoreText.contains('required-after:CoFHCore@[1.7.10R3.1.4,1.7.10R3.2.0);'))
+			throw new GradleException('CoFHCore version_group must not cap compatible versions below 1.7.10R3.1.4')
 
 		["$buildDir/generated/server/java/cofh/asm/LoadingPlugin.java", "$buildDir/generated/client/java/cofh/asm/LoadingPlugin.java"].each { path ->
 			File loadingPluginSource = file(path)
@@ -719,10 +745,11 @@ task verifyReleaseArtifacts {
 			int loaderAssignmentIndex = loadingPluginText.indexOf('loader = Launch.classLoader;')
 			int compatibilitySuppressionIndex = loadingPluginText.indexOf('CodeChickenCoreCompatibility.suppressMcpPluginOnDedicatedServer();')
 			int existingTransformerLoadIndex = loadingPluginText.indexOf('attemptClassLoad("cofh.asm.CoFHClassTransformer"')
+			int mcpGateIndex = loadingPluginText.indexOf('CodeChickenCoreCompatibility.shouldInitializeCoFHMcpMappings()', staticBlockIndex)
 			int mcpInitializationIndex = loadingPluginText.indexOf('CoFHAccessTransformer.initForDeobf();', staticBlockIndex)
 			String injectDataBody = injectDataIndex >= 0 && staticBlockIndex > injectDataIndex ? loadingPluginText.substring(injectDataIndex, staticBlockIndex) : ''
-			if (!loadingPluginText.contains('@IFMLLoadingPlugin.MCVersion(') || !loadingPluginText.contains('var0 = Launch.classLoader.getClassBytes("net.minecraft.world.World") == null;') || !loadingPluginText.contains('if (!obfuscated)') || injectDataIndex < 0 || staticBlockIndex <= injectDataIndex || mcpInitializationIndex < staticBlockIndex || injectDataBody.contains('ObfMapping.loadMCPRemapper()') || injectDataBody.contains('CoFHAccessTransformer.initForDeobf()') || loaderAssignmentIndex < 0 || compatibilitySuppressionIndex <= loaderAssignmentIndex || existingTransformerLoadIndex <= compatibilitySuppressionIndex)
-				throw new GradleException('CoFHCore must retain the 3.1.4-329 MCP startup path and install the dedicated-server CodeChickenCore guard before transformer loading')
+			if (!loadingPluginText.contains('@IFMLLoadingPlugin.MCVersion(') || !loadingPluginText.contains('var0 = Launch.classLoader.getClassBytes("net.minecraft.world.World") == null;') || !loadingPluginText.contains('if (!obfuscated)') || !loadingPluginText.contains('Skipping its bundled MCP mapping initialization') || injectDataIndex < 0 || staticBlockIndex <= injectDataIndex || mcpGateIndex < staticBlockIndex || mcpInitializationIndex <= mcpGateIndex || injectDataBody.contains('ObfMapping.loadMCPRemapper()') || injectDataBody.contains('CoFHAccessTransformer.initForDeobf()') || loaderAssignmentIndex < 0 || compatibilitySuppressionIndex <= loaderAssignmentIndex || existingTransformerLoadIndex <= compatibilitySuppressionIndex)
+				throw new GradleException('CoFHCore must retain its client MCP startup path, skip bundled MCP mapping initialization on dedicated servers, and install the CodeChickenCore guard before transformer loading')
 		}
 
 		File obfMappingSource = file("$buildDir/generated/upstream-mods/java/cofh/repack/codechicken/lib/asm/ObfMapping.java")
@@ -736,15 +763,33 @@ task verifyReleaseArtifacts {
 		if (!codeChickenCompatSource.isFile())
 			throw new GradleException('The CodeChickenCore MCP compatibility helper source is missing')
 		String codeChickenCompatText = codeChickenCompatSource.getText('UTF-8')
-		if (!codeChickenCompatText.contains('CCCDeobfPlugin') || !codeChickenCompatText.contains('ccc.dev.deobfuscate') || !codeChickenCompatText.contains('FMLLaunchHandler.side() != Side.SERVER') || !codeChickenCompatText.contains('Boolean.getBoolean(OVERRIDE_PROPERTY)') || !codeChickenCompatText.contains('System.setProperty(CCC_DEOBF_PROPERTY, "false")') || !codeChickenCompatText.contains('plugins.remove()') || !codeChickenCompatText.contains('findField(managerClass, "loadPlugins")') || !codeChickenCompatText.contains('new McpPluginQueue(pluginsList)') || !codeChickenCompatText.contains('class McpPluginQueue extends AbstractList<Object>') || !codeChickenCompatText.contains('cofh.enableCodeChickenMcpRemapper'))
-			throw new GradleException('The CodeChickenCore compatibility hook must disable and block late MCP plugin registration on dedicated servers unless explicitly overridden')
+		if (!codeChickenCompatText.contains('CCCDeobfPlugin') || !codeChickenCompatText.contains('ccc.dev.deobfuscate') || !codeChickenCompatText.contains('FMLLaunchHandler.side() != Side.SERVER') || !codeChickenCompatText.contains('Boolean.getBoolean(OVERRIDE_PROPERTY)') || !codeChickenCompatText.contains('System.setProperty(CCC_DEOBF_PROPERTY, "false")') || !codeChickenCompatText.contains('plugins.remove()') || !codeChickenCompatText.contains('findField(managerClass, "loadPlugins")') || !codeChickenCompatText.contains('new McpPluginQueue(pluginsList)') || !codeChickenCompatText.contains('class McpPluginQueue extends AbstractList<Object>') || !codeChickenCompatText.contains('shouldInitializeCoFHMcpMappings()') || !codeChickenCompatText.contains('cofh.enableCodeChickenMcpRemapper'))
+			throw new GradleException('The compatibility hook must suppress both CoFHCore and CodeChickenCore MCP remappers on dedicated servers unless explicitly overridden')
 
 		File thermalDynamicsTileBaseSource = file('src/main/java/cofh/thermaldynamics/block/TileTDBase.java')
-		if (!thermalDynamicsTileBaseSource.isFile())
-			throw new GradleException('The ThermalDynamics tile compatibility source is missing')
+		File thermalDynamicsTickHandlerSource = file('src/main/java/cofh/thermaldynamics/core/TickHandler.java')
+		File eventConfigCompatSource = file('src/main/java/cofh/thermaldynamics/util/EventConfigCompat.java')
+		if (!thermalDynamicsTileBaseSource.isFile() || !thermalDynamicsTickHandlerSource.isFile() || !eventConfigCompatSource.isFile())
+			throw new GradleException('ThermalDynamics EventConfig compatibility sources are missing')
 		String thermalDynamicsTileBaseText = thermalDynamicsTileBaseSource.getText('UTF-8')
-		if (thermalDynamicsTileBaseText.contains('EventConfig.useFastDuctChunkUnloadCheck') || !thermalDynamicsTileBaseText.contains('Class.forName("com.gamerforea.cofh.EventConfig"') || !thermalDynamicsTileBaseText.contains('getDeclaredField("useFastDuctChunkUnloadCheck")') || !thermalDynamicsTileBaseText.contains('FAST_DUCT_CHUNK_UNLOAD_CHECK_FIELD.getBoolean(null)'))
-			throw new GradleException('ThermalDynamics must read the optional fast-duct setting reflectively and use the legacy path if older CoFHCore lacks the field')
+		String thermalDynamicsTickHandlerText = thermalDynamicsTickHandlerSource.getText('UTF-8')
+		String eventConfigCompatText = eventConfigCompatSource.getText('UTF-8')
+		if (thermalDynamicsTileBaseText.contains('EventConfig.pipeBlackList') || thermalDynamicsTileBaseText.contains('EventConfig.useFastDuctChunkUnloadCheck') || !thermalDynamicsTileBaseText.contains('EventConfigCompat.isPipeBlacklisted'))
+			throw new GradleException('ThermalDynamics tile code must not statically link optional CoFH EventConfig fields')
+		if (thermalDynamicsTickHandlerText.contains('EventConfig.skipDuctTicksAmount') || !thermalDynamicsTickHandlerText.contains('EventConfigCompat.getSkipDuctTicksAmount'))
+			throw new GradleException('ThermalDynamics tick code must not statically link the optional skipDuctTicksAmount field')
+		if (!eventConfigCompatText.contains('Class.forName(EVENT_CONFIG_CLASS, false') || !eventConfigCompatText.contains('getDeclaredField(name)') || !eventConfigCompatText.contains('pipeBlackList') || !eventConfigCompatText.contains('skipDuctTicksAmount') || !eventConfigCompatText.contains('useFastDuctChunkUnloadCheck') || !eventConfigCompatText.contains('GameData.getBlockRegistry().getNameForObject(block)') || !eventConfigCompatText.contains('getProtectionDomain()') || !eventConfigCompatText.contains('Math.max(0'))
+			throw new GradleException('ThermalDynamics must reflect optional EventConfig settings, log the resolved class origin, and use safe legacy defaults')
+
+		['cofh/thermalfoundation/ThermalFoundation.java', 'cofh/thermalexpansion/ThermalExpansion.java', 'cofh/thermaldynamics/ThermalDynamics.java'].each { relativePath ->
+			File generatedAddonSource = file("$buildDir/generated/upstream-mods/java/${relativePath}")
+			if (!generatedAddonSource.isFile())
+				throw new GradleException("Missing generated Thermal addon source: ${relativePath}")
+			String generatedAddonText = generatedAddonSource.getText('UTF-8')
+			int minRangeCount = generatedAddonText.split(java.util.regex.Pattern.quote('required-after:CoFHCore@[1.7.10R3.1.4,)'), -1).length - 1
+			if (minRangeCount != 2 || generatedAddonText.contains('required-after:CoFHCore@[1.7.10R3.1.4,1.7.10R3.2.0);'))
+				throw new GradleException("${relativePath} must declare CoFHCore 1.7.10R3.1.4 or newer without an upper version cap")
+		}
 
 		File releaseMetadata = file("$buildDir/releases/release-metadata.properties")
 		def metadataLines = ["releaseTag=${releaseVersion}", "releaseNumber=${releaseNumber}"]

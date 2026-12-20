@@ -2,7 +2,7 @@ package cofh.thermaldynamics.core;
 
 import cofh.lib.util.helpers.ServerHelper;
 import cofh.thermaldynamics.multiblock.IMultiBlock;
-import com.gamerforea.cofh.EventConfig;
+import cofh.thermaldynamics.util.EventConfigCompat;
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import cpw.mods.fml.common.gameevent.TickEvent.Phase;
 import cpw.mods.fml.common.gameevent.TickEvent.ServerTickEvent;
@@ -100,7 +100,7 @@ public class TickHandler
 				// TODO gamerforEA code start
 				int dimensionId = event.world.provider.dimensionId;
 				long currentTime = event.world.getTotalWorldTime();
-				int skipTicks = EventConfig.skipDuctTicksAmount;
+				int skipTicks = EventConfigCompat.getSkipDuctTicksAmount();
 				if (skipTicks > 0)
 				{
 					long prevTime = this.tickTimes.get(dimensionId);

@@ -31,8 +31,8 @@ import cofh.thermaldynamics.duct.light.TileLightDuct;
 import cofh.thermaldynamics.multiblock.IMultiBlock;
 import cofh.thermaldynamics.multiblock.MultiBlockFormer;
 import cofh.thermaldynamics.multiblock.MultiBlockGrid;
+import cofh.thermaldynamics.util.EventConfigCompat;
 import cofh.thermaldynamics.util.Utils;
-import com.gamerforea.cofh.EventConfig;
 import cpw.mods.fml.common.registry.GameRegistry;
 import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
@@ -50,7 +50,6 @@ import net.minecraft.world.chunk.IChunkProvider;
 import net.minecraftforge.common.util.ForgeDirection;
 
 import java.lang.ref.WeakReference;
-import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.List;
@@ -83,7 +82,7 @@ public abstract class TileTDBase extends TileCoFHBase
 	public boolean isInput;
 
 	// TODO gamerforEA code start
-	private final boolean fastDuctChunkUnloadCheck = isFastDuctChunkUnloadCheckEnabled();
+	private final boolean fastDuctChunkUnloadCheck = EventConfigCompat.isFastDuctChunkUnloadCheckEnabled();
 	protected final List<Chunk> fastNeighbourChunks = fastDuctChunkUnloadCheck ? new ArrayList<>(4) : null;
 	// TODO gamerforEA code end
 
@@ -103,42 +102,6 @@ public abstract class TileTDBase extends TileCoFHBase
 		this.isInput = false;
 	}
 
-	private static final Field FAST_DUCT_CHUNK_UNLOAD_CHECK_FIELD = findFastDuctChunkUnloadCheckField();
-
-	private static Field findFastDuctChunkUnloadCheckField()
-	{
-		try
-		{
-			Class<?> eventConfig = Class.forName("com.gamerforea.cofh.EventConfig", false, TileTDBase.class.getClassLoader());
-			Field field = eventConfig.getDeclaredField("useFastDuctChunkUnloadCheck");
-			field.setAccessible(true);
-			return field;
-		}
-		catch (Exception ignored)
-		{
-			return null;
-		}
-		catch (LinkageError ignored)
-		{
-			return null;
-		}
-	}
-
-	private static boolean isFastDuctChunkUnloadCheckEnabled()
-	{
-		try
-		{
-			return FAST_DUCT_CHUNK_UNLOAD_CHECK_FIELD != null && FAST_DUCT_CHUNK_UNLOAD_CHECK_FIELD.getBoolean(null);
-		}
-		catch (Exception ignored)
-		{
-			return false;
-		}
-		catch (LinkageError ignored)
-		{
-			return false;
-		}
-	}
 
 	private static void genSelectionBoxes(Cuboid6[] var0, int var1, double var2, double var4, double var6)
 	{
@@ -273,32 +236,16 @@ public abstract class TileTDBase extends TileCoFHBase
 	public static TileEntity getAdjacentTileEntity(TileEntity origin, ForgeDirection direction)
 	{
 		TileEntity tile = BlockPosition.getAdjacentTileEntity(origin, direction);
-		if (tile != null)
-		{
-			if (EventConfig.pipeBlackList.isEmpty())
-				return tile;
-
-			Block block = tile.getBlockType();
-			int meta = tile.getBlockMetadata();
-			if (!EventConfig.inList(EventConfig.pipeBlackList, block, meta))
-				return tile;
-		}
+		if (tile != null && !EventConfigCompat.isPipeBlacklisted(tile.getBlockType(), tile.getBlockMetadata()))
+			return tile;
 		return null;
 	}
 
 	public static TileEntity getAdjacentTileEntity(TileEntity origin, int side)
 	{
 		TileEntity tile = BlockHelper.getAdjacentTileEntity(origin, side);
-		if (tile != null)
-		{
-			if (EventConfig.pipeBlackList.isEmpty())
-				return tile;
-
-			Block block = tile.getBlockType();
-			int meta = tile.getBlockMetadata();
-			if (!EventConfig.inList(EventConfig.pipeBlackList, block, meta))
-				return tile;
-		}
+		if (tile != null && !EventConfigCompat.isPipeBlacklisted(tile.getBlockType(), tile.getBlockMetadata()))
+			return tile;
 		return null;
 	}
 	// TODO gamerforEA code end
