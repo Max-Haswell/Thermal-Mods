@@ -36,7 +36,7 @@ public final class ClientUpdateNotifier {
 		}
 
 		String notification;
-		while ((notification = UpdateManager.pollClientNotification()) != null) {
+		while ((notification = ThermalModsUpdateChecker.pollClientNotification()) != null) {
 			minecraft.thePlayer.addChatMessage(new ChatComponentText(EnumChatFormatting.GOLD + "[Thermal Mods] " + EnumChatFormatting.YELLOW + notification));
 		}
 	}

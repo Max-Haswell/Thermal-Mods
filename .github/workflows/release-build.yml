@@ -170,9 +170,9 @@ jobs:
           done < <(git tag --list 'v*' | grep -E '^v[1-9][0-9]*$' | sort -V || true)
 
           if [[ -n "$previous_tag" ]]; then
-            description="Автоматический релиз включает последние изменения стабильной ветки 1.7.10 после релиза $previous_tag. Сравнить: https://github.com/$GITHUB_REPOSITORY/compare/$previous_tag...$version."
+            description="Автоматический релиз включает последние изменения ветки по умолчанию после релиза $previous_tag. Сравнить: https://github.com/$GITHUB_REPOSITORY/compare/$previous_tag...$version."
           else
-            description="Автоматический релиз включает последние изменения стабильной ветки 1.7.10."
+            description="Автоматический релиз включает последние изменения ветки по умолчанию."
           fi
 
           temporary_changes="$RUNNER_TEMP/thermal-mods-release-changes.txt"

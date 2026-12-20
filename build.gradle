@@ -194,8 +194,8 @@ task generateClientSources(type: Sync) {
 
 // Upstream entrypoints and CoFHProps live in local source JARs rather than
 // this patch repository. Remove the legacy updater registrations, settings and
-// URLs; the replacement UpdateManager lives in src/main/java. Retain Forge's
-// separate version-range helpers for client/server compatibility checks.
+// URLs; the no-op UpdateManager shim and separate ThermalModsUpdateChecker live
+// in src/main/java. Retain Forge's separate version-range helpers for client/server compatibility checks.
 def updateFreeSources = [
 	[
 		archive: 'lib/CoFHCore-[1.7.10]3.1.4-329-dev-sources.jar',
@@ -307,6 +307,7 @@ def components = [
 			'cofh/CoFHCore*.class', 'cofh/asm/**', 'cofh/asmhooks/**',
 			'cofh/api/energy/ItemEnergyContainer*.class', 'cofh/core/**',
 			'cofh/lib/**', 'cofh/mod/updater/UpdateManager*.class',
+			'cofh/mod/updater/ThermalModsUpdateChecker*.class',
 			'cofh/mod/updater/ClientUpdateNotifier*.class',
 			'com/gamerforea/cofh/**',
 			'com/gamerforea/eventhelper/**', 'net/minecraft/**'
@@ -591,19 +592,28 @@ task verifyReleaseArtifacts {
 				if (attributes.getValue('ThermalMods-Upstream-Version') != component.upstreamVersion || attributes.getValue('ThermalMods-Component-Version') != component.releaseBuildVersion)
 					throw new GradleException("Incorrect base/component version metadata in ${artifact.name}")
 				String updateManagerClass = 'cofh/mod/updater/UpdateManager.class'
+				String updateCheckerClass = 'cofh/mod/updater/ThermalModsUpdateChecker.class'
 				String clientUpdateNotifierClass = 'cofh/mod/updater/ClientUpdateNotifier.class'
 				if (artifact.name.startsWith('CoFHCore-')) {
 					if (jarFile.getEntry(updateManagerClass) == null)
-						throw new GradleException("The Thermal Mods UpdateManager implementation is missing from ${artifact.name}")
+						throw new GradleException("The no-op UpdateManager compatibility shim is missing from ${artifact.name}")
+					if (jarFile.getEntry(updateCheckerClass) == null)
+						throw new GradleException("The Thermal Mods release checker is missing from ${artifact.name}")
 					if ((side == 'client') != (jarFile.getEntry(clientUpdateNotifierClass) != null))
 						throw new GradleException("The client update notifier is missing or leaked into ${artifact.name}")
-				} else if (jarFile.getEntry(updateManagerClass) != null || jarFile.getEntry(clientUpdateNotifierClass) != null) {
+				} else if (jarFile.getEntry(updateManagerClass) != null || jarFile.getEntry(updateCheckerClass) != null || jarFile.getEntry(clientUpdateNotifierClass) != null) {
 					throw new GradleException("Updater classes must only be packaged in CoFHCore: ${artifact.name}")
 				}
 				def forbiddenLegacyUpdaterMarkers = [
 					'releaseURL', 'raw.github.com/CoFH/VERSION/', 'raw.github.com/skyboy/',
 					'teamcofh.com/downloads/', 'EnableUpdateNotifications',
 					'enableUpdateNotice', 'DOWNLOAD_URL', 'info.cofh.updater.'
+				]
+				def forbiddenNoOpShimMarkers = [
+					'UpdateCheckThread', 'java/lang/Thread', 'java/net/URL',
+					'java/net/HttpURLConnection', 'java/io/BufferedReader',
+					'FMLCommonHandler', 'net/minecraftforge/common/MinecraftForge',
+					'FMLServerStartedEvent', 'WorldEvent', 'SubscribeEvent'
 				]
 				def entries = jarFile.entries()
 				while (entries.hasMoreElements()) {
@@ -619,11 +629,12 @@ task verifyReleaseArtifacts {
 						finally {
 							classStream.close()
 						}
-						forbiddenLegacyUpdaterMarkers.each { marker ->
+						def markers = entry.name == updateManagerClass ? forbiddenNoOpShimMarkers : forbiddenLegacyUpdaterMarkers
+						markers.each { marker ->
 							if (classData.contains(marker))
 								throw new GradleException("Legacy automatic update-check marker ${marker} remains in ${artifact.name}:${entry.name}")
 						}
-						if (entry.name == updateManagerClass && !classData.contains('https://github.com/Max-Haswell/Thermal-Mods/releases'))
+						if (entry.name == updateCheckerClass && !classData.contains('https://github.com/Max-Haswell/Thermal-Mods/releases'))
 							throw new GradleException("The Thermal Mods update endpoint is missing from ${artifact.name}")
 					}
 				}
