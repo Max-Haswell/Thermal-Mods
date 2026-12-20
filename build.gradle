@@ -192,12 +192,11 @@ task generateClientSources(type: Sync) {
 	into "$buildDir/generated/client/java"
 }
 
-// Upstream entrypoints and CoFHProps live in local source JARs rather than
-// this patch repository. Remove the legacy updater registrations, settings and
-// URLs. Keep the no-op UpdateManager compatibility shim, but do not package an
-// automatic Thermal Mods update checker. Retain Forge's version-range helpers
-// for client/server compatibility checks.
-def updateFreeSources = [
+// Upstream entrypoints, CoFHProps, and the CoFH ASM remapper live in local
+// source JARs rather than this patch repository. Remove legacy updater hooks and
+// patch the remapper to follow Forge's runtime environment flag. Keep the no-op
+// UpdateManager compatibility shim; do not package an automatic update checker.
+def patchedUpstreamSources = [
 	[
 		archive: 'lib/CoFHCore-[1.7.10]3.1.4-329-dev-sources.jar',
 		path: 'cofh/core/CoFHProps.java',
@@ -207,6 +206,17 @@ def updateFreeSources = [
 			[regex: /(?m)^[ \t]*enableUpdateNotice = true;\r?\n/, label: 'update-notification setting default']
 		],
 		absent: ['DOWNLOAD_URL', 'enableUpdateNotice', 'teamcofh.com/downloads/']
+	],
+	[
+		archive: 'lib/CoFHCore-[1.7.10]3.1.4-329-dev-sources.jar',
+		path: 'cofh/repack/codechicken/lib/asm/ObfMapping.java',
+		removals: [
+			[regex: /(?m)^[ \t]*if\(!var0\) \{\r?\n[ \t]*loadMCPRemapper\(\);\r?\n[ \t]*\}\r?\n/, label: 'eager MCP remapper initialization']
+		],
+		replacements: [
+			[from: 'var0 = Launch.classLoader.getClassBytes("net.minecraft.world.World") == null;', to: 'var0 = Launch.blackboard.get("fml.deobfuscatedEnvironment") instanceof Boolean ? !((Boolean) Launch.blackboard.get("fml.deobfuscatedEnvironment")).booleanValue() : Launch.classLoader.getClassBytes("net.minecraft.world.World") == null;', label: 'prefer Forge deobfuscation environment flag']
+		],
+		absent: ['if(!var0)']
 	],
 	[
 		archive: 'lib/ThermalFoundation-[1.7.10]1.2.6-118-dev-sources.jar',
@@ -243,13 +253,13 @@ def updateFreeSources = [
 	]
 ]
 
-task generateUpdateFreeSources(type: Sync) {
-	updateFreeSources.each { entry ->
+task generatePatchedUpstreamSources(type: Sync) {
+	patchedUpstreamSources.each { entry ->
 		from(zipTree(file(entry.archive))) { include entry.path }
 	}
 	into "$buildDir/generated/upstream-mods/java"
 	doLast {
-		updateFreeSources.each { entry ->
+		patchedUpstreamSources.each { entry ->
 			File sourceFile = file("$buildDir/generated/upstream-mods/java/${entry.path}")
 			if (!sourceFile.isFile())
 				throw new GradleException("Missing upstream source: ${entry.path}")
@@ -271,15 +281,15 @@ task generateUpdateFreeSources(type: Sync) {
 			}
 			entry.absent.each { marker ->
 				if (source.contains(marker))
-					throw new GradleException("Legacy update-check marker ${marker} remains in ${entry.path}")
+					throw new GradleException("Upstream source marker ${marker} remains in ${entry.path}")
 			}
 			sourceFile.setText(source, 'UTF-8')
 		}
 	}
 }
 
-compileServerJava.dependsOn generateServerSources, generateUpdateFreeSources
-compileClientJava.dependsOn generateClientSources, generateUpdateFreeSources
+compileServerJava.dependsOn generateServerSources, generatePatchedUpstreamSources
+compileClientJava.dependsOn generateClientSources, generatePatchedUpstreamSources
 
 // ForgeGradle's CI workspace generates the MCP Forge artifact needed for
 // compilation without downloading runtime assets or decompiling Minecraft.
@@ -303,11 +313,12 @@ def components = [
 		mainClass: 'cofh/CoFHCore.class',
 		baseJar: 'lib/CoFHCore-[1.7.10]3.1.4-329.jar',
 		upstreamVersion: '3.1.4-329',
-		baseExcludes: ['cofh/mod/updater/UpdateManager*.class', 'cofh/mod/updater/UpdateCheckThread*.class', 'cofh/CoFHCore.class'],
+		baseExcludes: ['cofh/mod/updater/UpdateManager*.class', 'cofh/mod/updater/UpdateCheckThread*.class', 'cofh/CoFHCore.class', 'cofh/repack/codechicken/lib/asm/ObfMapping*.class'],
 		includes: [
 			'cofh/CoFHCore*.class', 'cofh/asm/**', 'cofh/asmhooks/**',
 			'cofh/api/energy/ItemEnergyContainer*.class', 'cofh/core/**',
 			'cofh/lib/**', 'cofh/mod/updater/UpdateManager*.class',
+			'cofh/repack/codechicken/lib/asm/ObfMapping*.class',
 			'com/gamerforea/cofh/**',
 			'com/gamerforea/eventhelper/**', 'net/minecraft/**'
 		]
@@ -590,11 +601,14 @@ task verifyReleaseArtifacts {
 				if (attributes.getValue('ThermalMods-Upstream-Version') != component.upstreamVersion || attributes.getValue('ThermalMods-Component-Version') != component.releaseBuildVersion)
 					throw new GradleException("Incorrect base/component version metadata in ${artifact.name}")
 				String updateManagerClass = 'cofh/mod/updater/UpdateManager.class'
+				String obfMappingClass = 'cofh/repack/codechicken/lib/asm/ObfMapping.class'
 				if (artifact.name.startsWith('CoFHCore-')) {
 					if (jarFile.getEntry(updateManagerClass) == null)
 						throw new GradleException("The no-op UpdateManager compatibility shim is missing from ${artifact.name}")
-				} else if (jarFile.getEntry(updateManagerClass) != null) {
-					throw new GradleException("UpdateManager must only be packaged in CoFHCore: ${artifact.name}")
+					if (jarFile.getEntry(obfMappingClass) == null)
+						throw new GradleException("The patched CoFH MCP remapper is missing from ${artifact.name}")
+				} else if (jarFile.getEntry(updateManagerClass) != null || jarFile.getEntry(obfMappingClass) != null) {
+					throw new GradleException("CoFHCore-only compatibility classes leaked into ${artifact.name}")
 				}
 				def forbiddenThermalModsUpdateClasses = [
 					'cofh/mod/updater/ThermalModsUpdateChecker',
@@ -633,6 +647,8 @@ task verifyReleaseArtifacts {
 							if (classData.contains(marker))
 								throw new GradleException("Legacy automatic update-check marker ${marker} remains in ${artifact.name}:${entry.name}")
 						}
+						if (entry.name == obfMappingClass && !classData.contains('fml.deobfuscatedEnvironment'))
+							throw new GradleException("The CoFH MCP remapper must use Forge's deobfuscation mode in ${artifact.name}")
 					}
 				}
 				if (jarFile.getEntry('com/gamerforea/eventhelper/EventHelper.class') != null)
@@ -681,11 +697,20 @@ task verifyReleaseArtifacts {
 			int injectDataIndex = loadingPluginText.indexOf('public void injectData(')
 			int runtimeModeIndex = loadingPluginText.indexOf('runtimeDeobfEnabled = Boolean.TRUE.equals')
 			int runtimeGuardIndex = loadingPluginText.indexOf('if (!runtimeDeobfEnabled)', runtimeModeIndex)
+			String obfMapperInitialization = 'ObfMapping.loadMCPRemapper();'
+			int obfMapperInitializationIndex = loadingPluginText.indexOf(obfMapperInitialization)
 			String mcpInitialization = 'CoFHAccessTransformer.initForDeobf();'
 			int mcpInitializationIndex = loadingPluginText.indexOf(mcpInitialization)
-			if (!loadingPluginText.contains('@IFMLLoadingPlugin.MCVersion(') || injectDataIndex < 0 || runtimeModeIndex <= injectDataIndex || runtimeGuardIndex <= runtimeModeIndex || mcpInitializationIndex <= runtimeGuardIndex || mcpInitializationIndex != loadingPluginText.lastIndexOf(mcpInitialization))
+			if (!loadingPluginText.contains('@IFMLLoadingPlugin.MCVersion(') || !loadingPluginText.contains('obfuscated = !Boolean.TRUE.equals(Launch.blackboard.get("fml.deobfuscatedEnvironment"));') || injectDataIndex < 0 || runtimeModeIndex <= injectDataIndex || runtimeGuardIndex <= runtimeModeIndex || obfMapperInitializationIndex <= runtimeGuardIndex || mcpInitializationIndex <= obfMapperInitializationIndex || obfMapperInitializationIndex != loadingPluginText.lastIndexOf(obfMapperInitialization) || mcpInitializationIndex != loadingPluginText.lastIndexOf(mcpInitialization))
 				throw new GradleException('CoFHCore MCP mappings must be initialized only after Forge supplies its runtime deobfuscation mode')
 		}
+
+		File obfMappingSource = file("$buildDir/generated/upstream-mods/java/cofh/repack/codechicken/lib/asm/ObfMapping.java")
+		if (!obfMappingSource.isFile())
+			throw new GradleException('The patched upstream CoFH ObfMapping source is missing')
+		String obfMappingText = obfMappingSource.getText('UTF-8')
+		if (!obfMappingText.contains('Launch.blackboard.get("fml.deobfuscatedEnvironment")') || obfMappingText.contains('if(!var0)'))
+			throw new GradleException('CoFH ObfMapping must use Forge runtime mode and must not eagerly open the MCP picker')
 
 		File releaseMetadata = file("$buildDir/releases/release-metadata.properties")
 		def metadataLines = ["releaseTag=${releaseVersion}", "releaseNumber=${releaseNumber}"]

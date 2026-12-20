@@ -3,6 +3,7 @@ package cofh.asm;
 import cofh.mod.ChildMod;
 import cofh.mod.ChildModContainer;
 import cofh.repack.codechicken.lib.asm.ASMInit;
+import cofh.repack.codechicken.lib.asm.ObfMapping;
 import com.google.common.eventbus.EventBus;
 import com.google.common.eventbus.Subscribe;
 import cpw.mods.fml.common.*;
@@ -167,6 +168,7 @@ public class LoadingPlugin implements IFMLLoadingPlugin
 		{
 			try
 			{
+				ObfMapping.loadMCPRemapper();
 				CoFHAccessTransformer.initForDeobf();
 			}
 			catch (IOException ignored)
@@ -180,17 +182,7 @@ public class LoadingPlugin implements IFMLLoadingPlugin
 
 	static
 	{
-		boolean var0 = true;
-
-		try
-		{
-			var0 = Launch.classLoader.getClassBytes("net.minecraft.world.World") == null;
-		}
-		catch (IOException ignored)
-		{
-		}
-
-		obfuscated = var0;
+		obfuscated = !Boolean.TRUE.equals(Launch.blackboard.get("fml.deobfuscatedEnvironment"));
 
 		currentMcVersion = (String) FMLInjectionData.data()[4];
 		versionCheck("[1.7.10]", "CoFHCore");
