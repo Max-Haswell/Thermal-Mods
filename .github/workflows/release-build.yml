@@ -169,14 +169,27 @@ jobs:
             fi
           done < <(git tag --list 'v*' | grep -E '^v[1-9][0-9]*$' | sort -V || true)
 
-          if [[ -n "$previous_tag" ]]; then
-            description="Автоматический релиз включает последние изменения ветки по умолчанию после релиза $previous_tag. Сравнить: https://github.com/$GITHUB_REPOSITORY/compare/$previous_tag...$version."
-          else
-            description="Автоматический релиз включает последние изменения ветки по умолчанию."
-          fi
-
           temporary_changes="$RUNNER_TEMP/thermal-mods-release-changes.txt"
-          printf '# Release %s\n%s | %s\n' "$version" "$description" "$GITHUB_SHA" > "$temporary_changes"
+          commit_subjects="$RUNNER_TEMP/thermal-mods-release-commits.tsv"
+          printf '# Release %s\n' "$version" > "$temporary_changes"
+
+          if [[ -n "$previous_tag" ]]; then
+            git log --no-merges --reverse --format='%H%x09%s' "$previous_tag..$GITHUB_SHA" > "$commit_subjects"
+          else
+            git log --no-merges --reverse --format='%H%x09%s' "$GITHUB_SHA" > "$commit_subjects"
+          fi
+          if [[ ! -s "$commit_subjects" ]]; then
+            echo "::error::No non-merge commit subjects found for release $version"
+            exit 1
+          fi
+          while IFS=$'\t' read -r commit subject; do
+            if [[ ! "$commit" =~ ^[0-9a-f]{40}$ || -z "$subject" ]]; then
+              echo '::error::Release commit has an invalid hash or empty subject'
+              exit 1
+            fi
+            printf '%s | %s\n' "$subject" "$commit" >> "$temporary_changes"
+          done < "$commit_subjects"
+
           python3 scripts/generate_release_notes.py \
             --tag "$version" \
             --repo "$GITHUB_REPOSITORY" \
