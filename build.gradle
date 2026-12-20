@@ -673,6 +673,20 @@ task verifyReleaseArtifacts {
 		if (serverCoreText.contains('ThermalModsUpdateChecker') || clientCoreText.contains('ThermalModsUpdateChecker'))
 			throw new GradleException('CoFHCore source must not initialize or reference an automatic Thermal Mods update checker')
 
+		["$buildDir/generated/server/java/cofh/asm/LoadingPlugin.java", "$buildDir/generated/client/java/cofh/asm/LoadingPlugin.java"].each { path ->
+			File loadingPluginSource = file(path)
+			if (!loadingPluginSource.isFile())
+				throw new GradleException("Missing generated CoFHCore loading plugin source: ${path}")
+			String loadingPluginText = loadingPluginSource.getText('UTF-8')
+			int injectDataIndex = loadingPluginText.indexOf('public void injectData(')
+			int runtimeModeIndex = loadingPluginText.indexOf('runtimeDeobfEnabled = Boolean.TRUE.equals')
+			int runtimeGuardIndex = loadingPluginText.indexOf('if (!runtimeDeobfEnabled)', runtimeModeIndex)
+			String mcpInitialization = 'CoFHAccessTransformer.initForDeobf();'
+			int mcpInitializationIndex = loadingPluginText.indexOf(mcpInitialization)
+			if (!loadingPluginText.contains('@IFMLLoadingPlugin.MCVersion(') || injectDataIndex < 0 || runtimeModeIndex <= injectDataIndex || runtimeGuardIndex <= runtimeModeIndex || mcpInitializationIndex <= runtimeGuardIndex || mcpInitializationIndex != loadingPluginText.lastIndexOf(mcpInitialization))
+				throw new GradleException('CoFHCore MCP mappings must be initialized only after Forge supplies its runtime deobfuscation mode')
+		}
+
 		File releaseMetadata = file("$buildDir/releases/release-metadata.properties")
 		def metadataLines = ["releaseTag=${releaseVersion}", "releaseNumber=${releaseNumber}"]
 		metadataLines.addAll(releaseTasks.collect { "artifact=${it.archiveName}" }.sort())

@@ -28,6 +28,7 @@ import java.util.jar.JarFile;
 import java.util.jar.Manifest;
 import java.util.zip.ZipEntry;
 
+@IFMLLoadingPlugin.MCVersion("1.7.10")
 @TransformerExclusions({ "cofh.asm." })
 @SortingIndex(1001)
 public class LoadingPlugin implements IFMLLoadingPlugin
@@ -161,7 +162,17 @@ public class LoadingPlugin implements IFMLLoadingPlugin
 	@Override
 	public void injectData(Map<String, Object> var1)
 	{
-		runtimeDeobfEnabled = (Boolean) var1.get("runtimeDeobfuscationEnabled");
+		runtimeDeobfEnabled = Boolean.TRUE.equals(var1.get("runtimeDeobfuscationEnabled"));
+		if (!runtimeDeobfEnabled)
+		{
+			try
+			{
+				CoFHAccessTransformer.initForDeobf();
+			}
+			catch (IOException ignored)
+			{
+			}
+		}
 		if (var1.containsKey("coremodLocation"))
 			this.myLocation = (File) var1.get("coremodLocation");
 
@@ -180,14 +191,6 @@ public class LoadingPlugin implements IFMLLoadingPlugin
 		}
 
 		obfuscated = var0;
-		if (!obfuscated)
-			try
-			{
-				CoFHAccessTransformer.initForDeobf();
-			}
-			catch (IOException ignored)
-			{
-			}
 
 		currentMcVersion = (String) FMLInjectionData.data()[4];
 		versionCheck("[1.7.10]", "CoFHCore");
