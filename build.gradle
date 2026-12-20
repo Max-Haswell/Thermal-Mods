@@ -636,6 +636,8 @@ task verifyReleaseArtifacts {
 						}
 						if (entry.name == updateCheckerClass && !classData.contains('https://github.com/Max-Haswell/Thermal-Mods/releases'))
 							throw new GradleException("The Thermal Mods update endpoint is missing from ${artifact.name}")
+						if (entry.name == updateCheckerClass && classData.contains('cpw/mods/fml/common/event/FMLServerStartedEvent'))
+							throw new GradleException("FMLServerStartedEvent is a mod lifecycle callback, not an event-bus Event: ${artifact.name}")
 					}
 				}
 				if (jarFile.getEntry('com/gamerforea/eventhelper/EventHelper.class') != null)
@@ -671,6 +673,9 @@ task verifyReleaseArtifacts {
 			throw new GradleException('The CoFHCore server source does not declare the hard EventHelper dependency')
 		if (!clientCoreSource.isFile() || clientCoreSource.getText('UTF-8').contains('required-after:EventHelper;'))
 			throw new GradleException('The CoFHCore client source must not declare an EventHelper dependency')
+		String serverCoreText = serverCoreSource.getText('UTF-8')
+		if (!(serverCoreText =~ /(?s)@EventHandler\s+public void serverStarted\(FMLServerStartedEvent var1\)\s*\{\s*ThermalModsUpdateChecker\.onDedicatedServerStarted\(\);\s*\}/))
+			throw new GradleException('CoFHCore must forward FMLServerStartedEvent through its @EventHandler callback to ThermalModsUpdateChecker')
 
 		File releaseMetadata = file("$buildDir/releases/release-metadata.properties")
 		def metadataLines = ["releaseTag=${releaseVersion}", "releaseNumber=${releaseNumber}"]

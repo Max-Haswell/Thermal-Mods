@@ -177,6 +177,12 @@ public class CoFHCore extends BaseMod
 
 	}
 
+	@EventHandler
+	public void serverStarted(FMLServerStartedEvent var1)
+	{
+		ThermalModsUpdateChecker.onDedicatedServerStarted();
+	}
+
 	public void handleConfigSync(PacketCoFHBase packet)
 	{
 		FMLEventHandler.instance.handleIdMappingEvent(null);

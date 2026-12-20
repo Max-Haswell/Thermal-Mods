@@ -2,7 +2,6 @@ package cofh.mod.updater;
 
 import cofh.CoFHCore;
 import cpw.mods.fml.common.FMLCommonHandler;
-import cpw.mods.fml.common.event.FMLServerStartedEvent;
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.world.WorldEvent;
@@ -46,7 +45,6 @@ public final class ThermalModsUpdateChecker {
 			return;
 		}
 
-		FMLCommonHandler.instance().bus().register(INSTANCE);
 		MinecraftForge.EVENT_BUS.register(INSTANCE);
 		if (FMLCommonHandler.instance().getSide().isClient()) {
 			registerClientNotifier();
@@ -72,8 +70,7 @@ public final class ThermalModsUpdateChecker {
 		}
 	}
 
-	@SubscribeEvent
-	public void onDedicatedServerStarted(FMLServerStartedEvent event) {
+	public static void onDedicatedServerStarted() {
 		if (FMLCommonHandler.instance().getSide().isServer()) {
 			startCheck(SERVER_CHECK_STARTED, false);
 		}
