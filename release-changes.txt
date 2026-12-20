@@ -1,10 +1,10 @@
 # Release v1
-Client/server EventHelper compatibility: client builds use no-op stubs and do not require EventHelper or Bukkit; server CoFHCore hard-requires the installed EventHelper mod. | 9da99c2
-Build automation: produce eight full client/server JARs, watch local changes, and publish versioned releases after successful default-branch builds. | 9da99c2
-Remove automatic update polling, notification settings, and stale CoFH URLs from all four mod JARs; retain Forge version compatibility checks. | 9da99c2
+Совместимость EventHelper на клиенте и сервере: клиентские сборки используют заглушки и не требуют EventHelper или Bukkit; серверный CoFHCore требует установленный мод EventHelper. | 9da99c2
+Автоматизация сборки: создание восьми клиентских и серверных JAR, отслеживание локальных изменений и публикация версионируемых релизов после успешной сборки ветки по умолчанию. | 9da99c2
+Удалены автоматические проверки обновлений, настройки уведомлений и устаревшие ссылки CoFH из всех четырёх JAR; проверки совместимости версий Forge сохранены. | 9da99c2
 
 # Release v2
-ThermalDynamics: package precomposed duct sprites for GTNH-Web-Map resource scanning. | 9899cfd
-ThermalDynamics: use integer pixel scaling for generated duct sprites. | 90a9d2d
-Thermal Foundation: reuse the registered Steam fluid and defer its world block when Railcraft is installed, avoiding duplicate fluid blocks. | 50dd63f
-CoFHCore: retain a no-op UpdateManager compatibility shim so legacy add-ons such as MineFactory Reloaded can initialize without restoring network update checks. | 5c7332a
+Thermal Dynamics: добавлены заранее собранные текстуры труб для сканирования ресурсов GTNH-Web-Map. | 9899cfd
+Thermal Dynamics: для масштабирования генерируемых текстур труб используется целочисленный коэффициент. | 90a9d2d
+Thermal Foundation: повторно используется зарегистрированная жидкость Steam; при наличии Railcraft её блок в мире регистрируется позже, чтобы избежать создания дублирующих блоков жидкости. | 50dd63f
+CoFHCore: сохранена заглушка UpdateManager для совместимости со старыми дополнениями, например MineFactory Reloaded, без возобновления сетевых проверок обновлений. | 5c7332a

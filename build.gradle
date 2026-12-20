@@ -31,8 +31,17 @@ changeLedgerLines.each { line ->
 	if (matcher.matches()) releaseNumbers << matcher[0][1].toInteger()
 }
 if (releaseNumbers.isEmpty() || releaseNumbers != (1..releaseNumbers.size()).toList())
-	throw new GradleException('release-changes.txt must contain sequential # Release v1, # Release v2, ... sections')
+	throw new GradleException('release-changes.txt must contain sequential historical # Release v1, # Release v2, ... sections')
 def releaseNumber = releaseNumbers[-1]
+def releaseNumberOverride = project.findProperty('thermalModsReleaseNumber') ?: System.getenv('THERMAL_MODS_RELEASE_NUMBER')
+if (releaseNumberOverride != null) {
+	String requestedReleaseNumber = releaseNumberOverride.toString()
+	if (!(requestedReleaseNumber ==~ /[1-9][0-9]*/))
+		throw new GradleException("Invalid automatic release number: ${requestedReleaseNumber}")
+	releaseNumber = requestedReleaseNumber.toInteger()
+	if (releaseNumber < releaseNumbers[-1])
+		throw new GradleException("Automatic release v${releaseNumber} is older than the recorded release v${releaseNumbers[-1]}")
+}
 def releaseVersion = "v${releaseNumber}"
 version = releaseVersion
 
@@ -184,8 +193,9 @@ task generateClientSources(type: Sync) {
 }
 
 // Upstream entrypoints and CoFHProps live in local source JARs rather than
-// this patch repository. Compile clean copies with the obsolete updater code,
-// setting and URLs removed; retain version-range helpers needed by Forge.
+// this patch repository. Remove the legacy updater registrations, settings and
+// URLs; the replacement UpdateManager lives in src/main/java. Retain Forge's
+// separate version-range helpers for client/server compatibility checks.
 def updateFreeSources = [
 	[
 		archive: 'lib/CoFHCore-[1.7.10]3.1.4-329-dev-sources.jar',
@@ -296,7 +306,8 @@ def components = [
 		includes: [
 			'cofh/CoFHCore*.class', 'cofh/asm/**', 'cofh/asmhooks/**',
 			'cofh/api/energy/ItemEnergyContainer*.class', 'cofh/core/**',
-			'cofh/lib/**', 'cofh/mod/updater/UpdateManager.class',
+			'cofh/lib/**', 'cofh/mod/updater/UpdateManager*.class',
+			'cofh/mod/updater/ClientUpdateNotifier*.class',
 			'com/gamerforea/cofh/**',
 			'com/gamerforea/eventhelper/**', 'net/minecraft/**'
 		]
@@ -579,30 +590,26 @@ task verifyReleaseArtifacts {
 					throw new GradleException("The full upstream mod class is missing from ${artifact.name}")
 				if (attributes.getValue('ThermalMods-Upstream-Version') != component.upstreamVersion || attributes.getValue('ThermalMods-Component-Version') != component.releaseBuildVersion)
 					throw new GradleException("Incorrect base/component version metadata in ${artifact.name}")
-				String updaterCompatibilityClass = 'cofh/mod/updater/UpdateManager.class'
+				String updateManagerClass = 'cofh/mod/updater/UpdateManager.class'
+				String clientUpdateNotifierClass = 'cofh/mod/updater/ClientUpdateNotifier.class'
 				if (artifact.name.startsWith('CoFHCore-')) {
-					if (jarFile.getEntry(updaterCompatibilityClass) == null)
-						throw new GradleException("The no-op updater compatibility shim is missing from ${artifact.name}")
-				} else if (jarFile.getEntry(updaterCompatibilityClass) != null) {
-					throw new GradleException("The updater compatibility shim must only be packaged in CoFHCore: ${artifact.name}")
+					if (jarFile.getEntry(updateManagerClass) == null)
+						throw new GradleException("The Thermal Mods UpdateManager implementation is missing from ${artifact.name}")
+					if ((side == 'client') != (jarFile.getEntry(clientUpdateNotifierClass) != null))
+						throw new GradleException("The client update notifier is missing or leaked into ${artifact.name}")
+				} else if (jarFile.getEntry(updateManagerClass) != null || jarFile.getEntry(clientUpdateNotifierClass) != null) {
+					throw new GradleException("Updater classes must only be packaged in CoFHCore: ${artifact.name}")
 				}
-				def forbiddenUpdaterClasses = ['cofh/mod/updater/UpdateCheckThread.class']
-				def forbiddenUpdaterMarkers = [
-					'UpdateManager', 'UpdateCheckThread', 'registerUpdater', 'releaseURL',
-					'raw.github.com/CoFH/VERSION/', 'raw.github.com/skyboy/',
+				def forbiddenLegacyUpdaterMarkers = [
+					'releaseURL', 'raw.github.com/CoFH/VERSION/', 'raw.github.com/skyboy/',
 					'teamcofh.com/downloads/', 'EnableUpdateNotifications',
-					'enableUpdateNotice', 'DOWNLOAD_URL'
-				]
-				def forbiddenShimMarkers = [
-					'UpdateCheckThread', 'java/lang/Thread', 'java/net/URL',
-					'java/io/BufferedReader', 'FMLCommonHandler',
-					'info.cofh.updater.', 'raw.github.com/', 'teamcofh.com/'
+					'enableUpdateNotice', 'DOWNLOAD_URL', 'info.cofh.updater.'
 				]
 				def entries = jarFile.entries()
 				while (entries.hasMoreElements()) {
 					def entry = entries.nextElement()
-					if (forbiddenUpdaterClasses.contains(entry.name) || (entry.name.startsWith('cofh/mod/updater/UpdateManager') && entry.name != updaterCompatibilityClass))
-						throw new GradleException("Legacy automatic updater implementation remains in ${artifact.name}: ${entry.name}")
+					if (entry.name.startsWith('cofh/mod/updater/UpdateCheckThread'))
+						throw new GradleException("Legacy CoFH update worker remains in ${artifact.name}: ${entry.name}")
 					if (!entry.directory && entry.name.endsWith('.class')) {
 						def classStream = jarFile.getInputStream(entry)
 						String classData
@@ -612,11 +619,12 @@ task verifyReleaseArtifacts {
 						finally {
 							classStream.close()
 						}
-						def markers = entry.name == updaterCompatibilityClass ? forbiddenShimMarkers : forbiddenUpdaterMarkers
-						markers.each { marker ->
+						forbiddenLegacyUpdaterMarkers.each { marker ->
 							if (classData.contains(marker))
 								throw new GradleException("Legacy automatic update-check marker ${marker} remains in ${artifact.name}:${entry.name}")
 						}
+						if (entry.name == updateManagerClass && !classData.contains('https://github.com/Max-Haswell/Thermal-Mods/releases'))
+							throw new GradleException("The Thermal Mods update endpoint is missing from ${artifact.name}")
 					}
 				}
 				if (jarFile.getEntry('com/gamerforea/eventhelper/EventHelper.class') != null)

@@ -2,10 +2,16 @@ name: Build and release Thermal Mods
 
 on:
   push:
+    branches:
+      - '**'
   pull_request:
 
 permissions:
   contents: read
+
+concurrency:
+  group: thermal-mods-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build-release:
@@ -13,15 +19,42 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Calculate sequential release version
+        id: release-version
+        shell: bash
+        run: |
+          set -euo pipefail
+          valid_tag_regex='^v[1-9][0-9]*$'
+          current_tag="$(git tag --points-at "$GITHUB_SHA" --list 'v*' | grep -E "$valid_tag_regex" | sort -V | tail -n 1 || true)"
+          if [[ -n "$current_tag" ]]; then
+            release_number="${current_tag#v}"
+          else
+            latest_tag="$(git tag --list 'v*' | grep -E "$valid_tag_regex" | sort -V | tail -n 1 || true)"
+            if [[ -z "$latest_tag" ]]; then
+              latest_tag="$(sed -n 's/^# Release \(v[1-9][0-9]*\)$/\1/p' release-changes.txt | sort -V | tail -n 1)"
+            fi
+            if [[ -n "$latest_tag" ]]; then
+              latest_number="${latest_tag#v}"
+              release_number=$((latest_number + 1))
+            else
+              release_number=1
+            fi
+          fi
+          echo "release_number=$release_number" >> "$GITHUB_OUTPUT"
+          echo "Using release version v$release_number"
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '8'
       - name: Build and verify all eight release JARs
         shell: bash
+        env:
+          THERMAL_MODS_RELEASE_NUMBER: ${{ steps.release-version.outputs.release_number }}
         run: |
           log="$RUNNER_TEMP/thermal-mods-gradle.log"
-          if ./gradlew assembleRelease --no-daemon >"$log" 2>&1; then
+          if ./gradlew assembleRelease --no-daemon "-PthermalModsReleaseNumber=$THERMAL_MODS_RELEASE_NUMBER" >"$log" 2>&1; then
             tail -n 30 "$log"
           else
             result=$?
@@ -88,9 +121,24 @@ jobs:
             echo "::error::Unexpected release tag: $version"
             exit 1
           fi
-          ledger_version="$(sed -n 's/^# Release \(v[0-9][0-9]*\)$/\1/p' release-changes.txt | tail -n 1)"
-          if [[ "$version" != "$ledger_version" ]]; then
-            echo "::error::Artifact release tag $version does not match release-changes.txt ($ledger_version)"
+          valid_tag_regex='^v[1-9][0-9]*$'
+          current_tag="$(git tag --points-at "$GITHUB_SHA" --list 'v*' | grep -E "$valid_tag_regex" | sort -V | tail -n 1 || true)"
+          if [[ -n "$current_tag" ]]; then
+            expected_version="$current_tag"
+          else
+            latest_tag="$(git tag --list 'v*' | grep -E "$valid_tag_regex" | sort -V | tail -n 1 || true)"
+            if [[ -z "$latest_tag" ]]; then
+              latest_tag="$(sed -n 's/^# Release \(v[1-9][0-9]*\)$/\1/p' release-changes.txt | sort -V | tail -n 1)"
+            fi
+            if [[ -n "$latest_tag" ]]; then
+              latest_number="${latest_tag#v}"
+              expected_version="v$((latest_number + 1))"
+            else
+              expected_version=v1
+            fi
+          fi
+          if [[ "$version" != "$expected_version" ]]; then
+            echo "::error::Artifact release tag $version does not match the next sequential release $expected_version"
             exit 1
           fi
           mapfile -t expected_names < <(sed -n 's/^artifact=//p' "$metadata" | sort)
@@ -107,14 +155,34 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Format release notes in the v1 layout
-        run: >-
-          python3 scripts/generate_release_notes.py
-          --tag '${{ steps.release.outputs.version }}'
-          --repo '${{ github.repository }}'
-          --changes release-changes.txt
-          --assets release-assets
-          --output "$RUNNER_TEMP/release-notes.md"
+      - name: Generate Russian release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          version='${{ steps.release.outputs.version }}'
+          release_number="${version#v}"
+          previous_tag=""
+          while IFS= read -r tag; do
+            tag_number="${tag#v}"
+            if (( tag_number < release_number )); then
+              previous_tag="$tag"
+            fi
+          done < <(git tag --list 'v*' | grep -E '^v[1-9][0-9]*$' | sort -V || true)
+
+          if [[ -n "$previous_tag" ]]; then
+            description="Автоматический релиз включает последние изменения стабильной ветки 1.7.10 после релиза $previous_tag. Сравнить: https://github.com/$GITHUB_REPOSITORY/compare/$previous_tag...$version."
+          else
+            description="Автоматический релиз включает последние изменения стабильной ветки 1.7.10."
+          fi
+
+          temporary_changes="$RUNNER_TEMP/thermal-mods-release-changes.txt"
+          printf '# Release %s\n%s | %s\n' "$version" "$description" "$GITHUB_SHA" > "$temporary_changes"
+          python3 scripts/generate_release_notes.py \
+            --tag "$version" \
+            --repo "$GITHUB_REPOSITORY" \
+            --changes "$temporary_changes" \
+            --assets release-assets \
+            --output "$RUNNER_TEMP/release-notes.md"
       - name: Protect version tags and make retries idempotent
         id: tag-check
         env:
@@ -126,7 +194,7 @@ jobs:
           if git show-ref --verify --quiet "refs/tags/${version}"; then
             tagged_commit="$(git rev-parse "${version}^{commit}")"
             if [[ "$tagged_commit" != "$GITHUB_SHA" ]]; then
-              echo "::error::Release tag ${version} already points at a different commit. Add the next sequential '# Release vN' section to release-changes.txt instead of overwriting a published release."
+              echo "::error::Release tag ${version} already points at a different commit. Re-run the release workflow so it can calculate the next available sequential tag."
               exit 1
             fi
             if gh release view "$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then

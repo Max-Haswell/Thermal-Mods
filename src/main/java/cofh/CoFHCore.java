@@ -27,6 +27,7 @@ import cofh.core.world.FeatureParser;
 import cofh.core.world.WorldHandler;
 import cofh.lib.util.helpers.SecurityHelper;
 import cofh.mod.BaseMod;
+import cofh.mod.updater.UpdateManager;
 import com.gamerforea.cofh.EventConfig;
 import cpw.mods.fml.common.Mod;
 import cpw.mods.fml.common.Mod.CustomProperty;
@@ -111,6 +112,7 @@ public class CoFHCore extends BaseMod
 
 		// TODO gamerforEA code start
 		EventConfig.init();
+		UpdateManager.initialize();
 		// TODO gamerforEA code end
 	}
 
