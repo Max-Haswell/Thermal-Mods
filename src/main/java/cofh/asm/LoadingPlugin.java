@@ -188,6 +188,8 @@ public class LoadingPlugin implements IFMLLoadingPlugin
 		versionCheck("[1.7.10]", "CoFHCore");
 		minecraftDir = (File) FMLInjectionData.data()[6];
 		loader = Launch.classLoader;
+		// FML discovers the sorted CodeChickenCore JAR first, so its queued plugin is present here.
+		CodeChickenCoreCompatibility.suppressMcpPluginOnProductionServer();
 		attemptClassLoad("cofh.asm.CoFHClassTransformer", "Failed to find Class Transformer! Critical Issue!");
 		ASMInit.init();
 	}

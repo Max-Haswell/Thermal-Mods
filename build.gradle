@@ -608,12 +608,18 @@ task verifyReleaseArtifacts {
 					throw new GradleException("Incorrect base/component version metadata in ${artifact.name}")
 				String updateManagerClass = 'cofh/mod/updater/UpdateManager.class'
 				String obfMappingClass = 'cofh/repack/codechicken/lib/asm/ObfMapping.class'
+				String loadingPluginClass = 'cofh/asm/LoadingPlugin.class'
+				String codeChickenCompatClass = 'cofh/asm/CodeChickenCoreCompatibility.class'
 				if (artifact.name.startsWith('CoFHCore-')) {
 					if (jarFile.getEntry(updateManagerClass) == null)
 						throw new GradleException("The no-op UpdateManager compatibility shim is missing from ${artifact.name}")
 					if (jarFile.getEntry(obfMappingClass) == null)
 						throw new GradleException("The patched CoFH MCP remapper is missing from ${artifact.name}")
-				} else if (jarFile.getEntry(updateManagerClass) != null || jarFile.getEntry(obfMappingClass) != null) {
+					if (jarFile.getEntry(loadingPluginClass) == null)
+						throw new GradleException("The CoFHCore loading plugin is missing from ${artifact.name}")
+					if (jarFile.getEntry(codeChickenCompatClass) == null)
+						throw new GradleException("The CodeChickenCore MCP compatibility helper is missing from ${artifact.name}")
+				} else if (jarFile.getEntry(updateManagerClass) != null || jarFile.getEntry(obfMappingClass) != null || jarFile.getEntry(loadingPluginClass) != null || jarFile.getEntry(codeChickenCompatClass) != null) {
 					throw new GradleException("CoFHCore-only compatibility classes leaked into ${artifact.name}")
 				}
 				def forbiddenThermalModsUpdateClasses = [
@@ -655,6 +661,10 @@ task verifyReleaseArtifacts {
 						}
 						if (entry.name == obfMappingClass && !classData.contains('fml.deobfuscatedEnvironment'))
 							throw new GradleException("The CoFH MCP remapper must use Forge's deobfuscation mode in ${artifact.name}")
+						if (entry.name == loadingPluginClass && (!classData.contains('CodeChickenCoreCompatibility') || !classData.contains('suppressMcpPluginOnProductionServer')))
+							throw new GradleException("The CodeChickenCore MCP compatibility hook is not wired into ${artifact.name}")
+						if (entry.name == codeChickenCompatClass && (!classData.contains('CCCDeobfPlugin') || !classData.contains('fml.deobfuscatedEnvironment') || !classData.contains('FMLLaunchHandler') || !classData.contains('SERVER') || !classData.contains('cofh.enableCodeChickenMcpRemapper')))
+							throw new GradleException("The CodeChickenCore compatibility helper is missing its target/runtime guard in ${artifact.name}")
 					}
 				}
 				if (jarFile.getEntry('com/gamerforea/eventhelper/EventHelper.class') != null)
@@ -703,12 +713,15 @@ task verifyReleaseArtifacts {
 			int injectDataIndex = loadingPluginText.indexOf('public void injectData(')
 			int runtimeModeIndex = loadingPluginText.indexOf('runtimeDeobfEnabled = Boolean.TRUE.equals')
 			int runtimeGuardIndex = loadingPluginText.indexOf('if (!runtimeDeobfEnabled)', runtimeModeIndex)
+			int loaderAssignmentIndex = loadingPluginText.indexOf('loader = Launch.classLoader;')
+			int compatibilitySuppressionIndex = loadingPluginText.indexOf('CodeChickenCoreCompatibility.suppressMcpPluginOnProductionServer();')
+			int existingTransformerLoadIndex = loadingPluginText.indexOf('attemptClassLoad("cofh.asm.CoFHClassTransformer"')
 			String obfMapperInitialization = 'ObfMapping.loadMCPRemapper();'
 			int obfMapperInitializationIndex = loadingPluginText.indexOf(obfMapperInitialization)
 			String mcpInitialization = 'CoFHAccessTransformer.initForDeobf();'
 			int mcpInitializationIndex = loadingPluginText.indexOf(mcpInitialization)
-			if (!loadingPluginText.contains('@IFMLLoadingPlugin.MCVersion(') || !loadingPluginText.contains('obfuscated = !Boolean.TRUE.equals(Launch.blackboard.get("fml.deobfuscatedEnvironment"));') || injectDataIndex < 0 || runtimeModeIndex <= injectDataIndex || runtimeGuardIndex <= runtimeModeIndex || obfMapperInitializationIndex <= runtimeGuardIndex || mcpInitializationIndex <= obfMapperInitializationIndex || obfMapperInitializationIndex != loadingPluginText.lastIndexOf(obfMapperInitialization) || mcpInitializationIndex != loadingPluginText.lastIndexOf(mcpInitialization))
-				throw new GradleException('CoFHCore MCP mappings must be initialized only after Forge supplies its runtime deobfuscation mode')
+			if (!loadingPluginText.contains('@IFMLLoadingPlugin.MCVersion(') || !loadingPluginText.contains('obfuscated = !Boolean.TRUE.equals(Launch.blackboard.get("fml.deobfuscatedEnvironment"));') || injectDataIndex < 0 || runtimeModeIndex <= injectDataIndex || runtimeGuardIndex <= runtimeModeIndex || obfMapperInitializationIndex <= runtimeGuardIndex || mcpInitializationIndex <= obfMapperInitializationIndex || obfMapperInitializationIndex != loadingPluginText.lastIndexOf(obfMapperInitialization) || mcpInitializationIndex != loadingPluginText.lastIndexOf(mcpInitialization) || loaderAssignmentIndex < 0 || compatibilitySuppressionIndex <= loaderAssignmentIndex || compatibilitySuppressionIndex != loadingPluginText.lastIndexOf('CodeChickenCoreCompatibility.suppressMcpPluginOnProductionServer();') || existingTransformerLoadIndex <= compatibilitySuppressionIndex)
+				throw new GradleException('CoFHCore startup must initialize MCP mappings after Forge mode detection and suppress CodeChickenCore before transformer loading')
 		}
 
 		File obfMappingSource = file("$buildDir/generated/upstream-mods/java/cofh/repack/codechicken/lib/asm/ObfMapping.java")
@@ -717,6 +730,13 @@ task verifyReleaseArtifacts {
 		String obfMappingText = obfMappingSource.getText('UTF-8')
 		if (!obfMappingText.contains('Launch.blackboard.get("fml.deobfuscatedEnvironment")') || obfMappingText.contains('if(!var0)') || !obfMappingText.contains('for(Object var6Object : var3.values())') || !obfMappingText.contains('for(Object var8Object : var6.entrySet())') || !obfMappingText.contains('this.fields.put((String)var8.getValue(),') || !obfMappingText.contains('for(Object var11Object : var4.values())') || !obfMappingText.contains('for(Object var13Object : var11.entrySet())') || !obfMappingText.contains('this.funcs.put((String)var13.getValue(),'))
 			throw new GradleException('CoFH ObfMapping must use Forge runtime mode, avoid eager MCP initialization, and safely compile raw mapping collections')
+
+		File codeChickenCompatSource = file('src/main/java/cofh/asm/CodeChickenCoreCompatibility.java')
+		if (!codeChickenCompatSource.isFile())
+			throw new GradleException('The CodeChickenCore MCP compatibility helper source is missing')
+		String codeChickenCompatText = codeChickenCompatSource.getText('UTF-8')
+		if (!codeChickenCompatText.contains('CCCDeobfPlugin') || !codeChickenCompatText.contains('fml.deobfuscatedEnvironment') || !codeChickenCompatText.contains('isDeobfuscatedEnvironment(managerClass)') || !codeChickenCompatText.contains('FMLLaunchHandler.side() != Side.SERVER') || !codeChickenCompatText.contains('Boolean.getBoolean(OVERRIDE_PROPERTY)') || !codeChickenCompatText.contains('plugins.remove()') || !codeChickenCompatText.contains('cofh.enableCodeChickenMcpRemapper'))
+			throw new GradleException('The CodeChickenCore compatibility hook must remove only the production dedicated-server MCP plugin and retain an opt-in override')
 
 		File releaseMetadata = file("$buildDir/releases/release-metadata.properties")
 		def metadataLines = ["releaseTag=${releaseVersion}", "releaseNumber=${releaseNumber}"]
