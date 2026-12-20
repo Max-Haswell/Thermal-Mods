@@ -91,7 +91,7 @@ public final class UpdateManager {
 
 	@SubscribeEvent
 	public void onDedicatedServerStarted(FMLServerStartedEvent event) {
-		if (event.getServer() != null && event.getServer().isDedicatedServer()) {
+		if (FMLCommonHandler.instance().getSide().isServer()) {
 			startCheck(SERVER_CHECK_STARTED, false);
 		}
 	}
