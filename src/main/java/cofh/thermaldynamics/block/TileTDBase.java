@@ -32,7 +32,6 @@ import cofh.thermaldynamics.multiblock.IMultiBlock;
 import cofh.thermaldynamics.multiblock.MultiBlockFormer;
 import cofh.thermaldynamics.multiblock.MultiBlockGrid;
 import cofh.thermaldynamics.util.Utils;
-import com.gamerforea.cofh.EventConfig;
 import cpw.mods.fml.common.registry.GameRegistry;
 import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
@@ -50,6 +49,7 @@ import net.minecraft.world.chunk.IChunkProvider;
 import net.minecraftforge.common.util.ForgeDirection;
 
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.List;
@@ -82,7 +82,8 @@ public abstract class TileTDBase extends TileCoFHBase
 	public boolean isInput;
 
 	// TODO gamerforEA code start
-	protected final List<Chunk> fastNeighbourChunks = EventConfig.useFastDuctChunkUnloadCheck ? new ArrayList<>(4) : null;
+	private final boolean fastDuctChunkUnloadCheck = isFastDuctChunkUnloadCheckEnabled();
+	protected final List<Chunk> fastNeighbourChunks = fastDuctChunkUnloadCheck ? new ArrayList<>(4) : null;
 	// TODO gamerforEA code end
 
 	public TileTDBase()
@@ -92,13 +93,50 @@ public abstract class TileTDBase extends TileCoFHBase
 		this.hashCode = 0;
 
 		// TODO gamerforEA code start
-		if (!EventConfig.useFastDuctChunkUnloadCheck)
+		if (!this.fastDuctChunkUnloadCheck)
 			// TODO gamerforEA code end
 			this.neighbourChunks = new LinkedList<>();
 
 		this.duct = null;
 		this.isOutput = false;
 		this.isInput = false;
+	}
+
+	private static final Field FAST_DUCT_CHUNK_UNLOAD_CHECK_FIELD = findFastDuctChunkUnloadCheckField();
+
+	private static Field findFastDuctChunkUnloadCheckField()
+	{
+		try
+		{
+			Class<?> eventConfig = Class.forName("com.gamerforea.cofh.EventConfig", false, TileTDBase.class.getClassLoader());
+			Field field = eventConfig.getDeclaredField("useFastDuctChunkUnloadCheck");
+			field.setAccessible(true);
+			return field;
+		}
+		catch (Exception ignored)
+		{
+			return null;
+		}
+		catch (LinkageError ignored)
+		{
+			return null;
+		}
+	}
+
+	private static boolean isFastDuctChunkUnloadCheckEnabled()
+	{
+		try
+		{
+			return FAST_DUCT_CHUNK_UNLOAD_CHECK_FIELD != null && FAST_DUCT_CHUNK_UNLOAD_CHECK_FIELD.getBoolean(null);
+		}
+		catch (Exception ignored)
+		{
+			return false;
+		}
+		catch (LinkageError ignored)
+		{
+			return false;
+		}
 	}
 
 	private static void genSelectionBoxes(Cuboid6[] var0, int var1, double var2, double var4, double var6)
@@ -522,7 +560,7 @@ public abstract class TileTDBase extends TileCoFHBase
 	public boolean checkForChunkUnload()
 	{
 		// TODO gamerforEA code start
-		if (EventConfig.useFastDuctChunkUnloadCheck)
+		if (this.fastDuctChunkUnloadCheck)
 		{
 			if (this.fastNeighbourChunks.isEmpty())
 				return false;
@@ -563,7 +601,7 @@ public abstract class TileTDBase extends TileCoFHBase
 	public void rebuildChunkCache()
 	{
 		// TODO gamerforEA code start
-		if (EventConfig.useFastDuctChunkUnloadCheck)
+		if (this.fastDuctChunkUnloadCheck)
 		{
 			if (!this.fastNeighbourChunks.isEmpty())
 				this.fastNeighbourChunks.clear();

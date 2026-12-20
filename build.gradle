@@ -610,6 +610,8 @@ task verifyReleaseArtifacts {
 				String obfMappingClass = 'cofh/repack/codechicken/lib/asm/ObfMapping.class'
 				String loadingPluginClass = 'cofh/asm/LoadingPlugin.class'
 				String codeChickenCompatClass = 'cofh/asm/CodeChickenCoreCompatibility.class'
+				String eventConfigClass = 'com/gamerforea/cofh/EventConfig.class'
+				String thermalDynamicsTileBaseClass = 'cofh/thermaldynamics/block/TileTDBase.class'
 				if (artifact.name.startsWith('CoFHCore-')) {
 					if (jarFile.getEntry(updateManagerClass) == null)
 						throw new GradleException("The no-op UpdateManager compatibility shim is missing from ${artifact.name}")
@@ -619,7 +621,9 @@ task verifyReleaseArtifacts {
 						throw new GradleException("The CoFHCore loading plugin is missing from ${artifact.name}")
 					if (jarFile.getEntry(codeChickenCompatClass) == null)
 						throw new GradleException("The CodeChickenCore MCP compatibility helper is missing from ${artifact.name}")
-				} else if (jarFile.getEntry(updateManagerClass) != null || jarFile.getEntry(obfMappingClass) != null || jarFile.getEntry(loadingPluginClass) != null || jarFile.getEntry(codeChickenCompatClass) != null) {
+					if (jarFile.getEntry(eventConfigClass) == null)
+						throw new GradleException("The CoFH EventConfig compatibility class is missing from ${artifact.name}")
+				} else if (jarFile.getEntry(updateManagerClass) != null || jarFile.getEntry(obfMappingClass) != null || jarFile.getEntry(loadingPluginClass) != null || jarFile.getEntry(codeChickenCompatClass) != null || jarFile.getEntry(eventConfigClass) != null) {
 					throw new GradleException("CoFHCore-only compatibility classes leaked into ${artifact.name}")
 				}
 				def forbiddenThermalModsUpdateClasses = [
@@ -665,6 +669,10 @@ task verifyReleaseArtifacts {
 							throw new GradleException("The CodeChickenCore MCP compatibility hook is not wired into ${artifact.name}")
 						if (entry.name == codeChickenCompatClass && (!classData.contains('CCCDeobfPlugin') || !classData.contains('fml.deobfuscatedEnvironment') || !classData.contains('FMLLaunchHandler') || !classData.contains('SERVER') || !classData.contains('cofh.enableCodeChickenMcpRemapper')))
 							throw new GradleException("The CodeChickenCore compatibility helper is missing its target/runtime guard in ${artifact.name}")
+						if (entry.name == eventConfigClass && !classData.contains('useFastDuctChunkUnloadCheck'))
+							throw new GradleException("The CoFH EventConfig duct compatibility field is missing from ${artifact.name}")
+						if (entry.name == thermalDynamicsTileBaseClass && (!classData.contains('findFastDuctChunkUnloadCheckField') || !classData.contains('getBoolean') || !classData.contains('useFastDuctChunkUnloadCheck')))
+							throw new GradleException("ThermalDynamics must fall back safely when CoFHCore lacks the optional fast-duct setting in ${artifact.name}")
 					}
 				}
 				if (jarFile.getEntry('com/gamerforea/eventhelper/EventHelper.class') != null)
@@ -737,6 +745,13 @@ task verifyReleaseArtifacts {
 		String codeChickenCompatText = codeChickenCompatSource.getText('UTF-8')
 		if (!codeChickenCompatText.contains('CCCDeobfPlugin') || !codeChickenCompatText.contains('fml.deobfuscatedEnvironment') || !codeChickenCompatText.contains('isDeobfuscatedEnvironment(managerClass)') || !codeChickenCompatText.contains('FMLLaunchHandler.side() != Side.SERVER') || !codeChickenCompatText.contains('Boolean.getBoolean(OVERRIDE_PROPERTY)') || !codeChickenCompatText.contains('plugins.remove()') || !codeChickenCompatText.contains('cofh.enableCodeChickenMcpRemapper'))
 			throw new GradleException('The CodeChickenCore compatibility hook must remove only the production dedicated-server MCP plugin and retain an opt-in override')
+
+		File thermalDynamicsTileBaseSource = file('src/main/java/cofh/thermaldynamics/block/TileTDBase.java')
+		if (!thermalDynamicsTileBaseSource.isFile())
+			throw new GradleException('The ThermalDynamics tile compatibility source is missing')
+		String thermalDynamicsTileBaseText = thermalDynamicsTileBaseSource.getText('UTF-8')
+		if (thermalDynamicsTileBaseText.contains('EventConfig.useFastDuctChunkUnloadCheck') || !thermalDynamicsTileBaseText.contains('Class.forName("com.gamerforea.cofh.EventConfig"') || !thermalDynamicsTileBaseText.contains('getDeclaredField("useFastDuctChunkUnloadCheck")') || !thermalDynamicsTileBaseText.contains('FAST_DUCT_CHUNK_UNLOAD_CHECK_FIELD.getBoolean(null)'))
+			throw new GradleException('ThermalDynamics must read the optional fast-duct setting reflectively and use the legacy path if older CoFHCore lacks the field')
 
 		File releaseMetadata = file("$buildDir/releases/release-metadata.properties")
 		def metadataLines = ["releaseTag=${releaseVersion}", "releaseNumber=${releaseNumber}"]
