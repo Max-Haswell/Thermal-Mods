@@ -194,8 +194,9 @@ task generateClientSources(type: Sync) {
 
 // Upstream entrypoints and CoFHProps live in local source JARs rather than
 // this patch repository. Remove the legacy updater registrations, settings and
-// URLs; the no-op UpdateManager shim and separate ThermalModsUpdateChecker live
-// in src/main/java. Retain Forge's separate version-range helpers for client/server compatibility checks.
+// URLs. Keep the no-op UpdateManager compatibility shim, but do not package an
+// automatic Thermal Mods update checker. Retain Forge's version-range helpers
+// for client/server compatibility checks.
 def updateFreeSources = [
 	[
 		archive: 'lib/CoFHCore-[1.7.10]3.1.4-329-dev-sources.jar',
@@ -307,8 +308,6 @@ def components = [
 			'cofh/CoFHCore*.class', 'cofh/asm/**', 'cofh/asmhooks/**',
 			'cofh/api/energy/ItemEnergyContainer*.class', 'cofh/core/**',
 			'cofh/lib/**', 'cofh/mod/updater/UpdateManager*.class',
-			'cofh/mod/updater/ThermalModsUpdateChecker*.class',
-			'cofh/mod/updater/ClientUpdateNotifier*.class',
 			'com/gamerforea/cofh/**',
 			'com/gamerforea/eventhelper/**', 'net/minecraft/**'
 		]
@@ -539,7 +538,6 @@ variants.each { side, sourceSet ->
 				manifest.attributes(attributes, sectionName)
 			}
 			manifest.attributes(
-				'ThermalMods-Release': releaseVersion,
 				'ThermalMods-Upstream-Version': spec.upstreamVersion,
 				'ThermalMods-Component-Version': spec.releaseBuildVersion,
 				'ThermalMods-Side': side,
@@ -580,8 +578,8 @@ task verifyReleaseArtifacts {
 			try {
 				def attributes = jarFile.manifest.mainAttributes
 				String side = artifact.name.endsWith('-server.jar') ? 'server' : 'client'
-				if (attributes.getValue('ThermalMods-Release') != releaseVersion)
-					throw new GradleException("Incorrect release metadata in ${artifact.name}")
+				if (attributes.getValue('ThermalMods-Release') != null)
+					throw new GradleException("Obsolete ThermalMods-Release update-check metadata remains in ${artifact.name}")
 				if (attributes.getValue('ThermalMods-Side') != side)
 					throw new GradleException("Incorrect client/server metadata in ${artifact.name}")
 				if (attributes.getValue('ThermalMods-EventHelper-Required') != String.valueOf(side == 'server'))
@@ -592,22 +590,21 @@ task verifyReleaseArtifacts {
 				if (attributes.getValue('ThermalMods-Upstream-Version') != component.upstreamVersion || attributes.getValue('ThermalMods-Component-Version') != component.releaseBuildVersion)
 					throw new GradleException("Incorrect base/component version metadata in ${artifact.name}")
 				String updateManagerClass = 'cofh/mod/updater/UpdateManager.class'
-				String updateCheckerClass = 'cofh/mod/updater/ThermalModsUpdateChecker.class'
-				String clientUpdateNotifierClass = 'cofh/mod/updater/ClientUpdateNotifier.class'
 				if (artifact.name.startsWith('CoFHCore-')) {
 					if (jarFile.getEntry(updateManagerClass) == null)
 						throw new GradleException("The no-op UpdateManager compatibility shim is missing from ${artifact.name}")
-					if (jarFile.getEntry(updateCheckerClass) == null)
-						throw new GradleException("The Thermal Mods release checker is missing from ${artifact.name}")
-					if ((side == 'client') != (jarFile.getEntry(clientUpdateNotifierClass) != null))
-						throw new GradleException("The client update notifier is missing or leaked into ${artifact.name}")
-				} else if (jarFile.getEntry(updateManagerClass) != null || jarFile.getEntry(updateCheckerClass) != null || jarFile.getEntry(clientUpdateNotifierClass) != null) {
-					throw new GradleException("Updater classes must only be packaged in CoFHCore: ${artifact.name}")
+				} else if (jarFile.getEntry(updateManagerClass) != null) {
+					throw new GradleException("UpdateManager must only be packaged in CoFHCore: ${artifact.name}")
 				}
+				def forbiddenThermalModsUpdateClasses = [
+					'cofh/mod/updater/ThermalModsUpdateChecker',
+					'cofh/mod/updater/ClientUpdateNotifier'
+				]
 				def forbiddenLegacyUpdaterMarkers = [
 					'releaseURL', 'raw.github.com/CoFH/VERSION/', 'raw.github.com/skyboy/',
 					'teamcofh.com/downloads/', 'EnableUpdateNotifications',
-					'enableUpdateNotice', 'DOWNLOAD_URL', 'info.cofh.updater.'
+					'enableUpdateNotice', 'DOWNLOAD_URL', 'info.cofh.updater.',
+					'ThermalModsUpdateChecker', 'ClientUpdateNotifier', 'ThermalMods-Release'
 				]
 				def forbiddenNoOpShimMarkers = [
 					'UpdateCheckThread', 'java/lang/Thread', 'java/net/URL',
@@ -620,6 +617,8 @@ task verifyReleaseArtifacts {
 					def entry = entries.nextElement()
 					if (entry.name.startsWith('cofh/mod/updater/UpdateCheckThread'))
 						throw new GradleException("Legacy CoFH update worker remains in ${artifact.name}: ${entry.name}")
+					if (forbiddenThermalModsUpdateClasses.any { entry.name.startsWith(it) })
+						throw new GradleException("Automatic Thermal Mods update-check class remains in ${artifact.name}: ${entry.name}")
 					if (!entry.directory && entry.name.endsWith('.class')) {
 						def classStream = jarFile.getInputStream(entry)
 						String classData
@@ -634,10 +633,6 @@ task verifyReleaseArtifacts {
 							if (classData.contains(marker))
 								throw new GradleException("Legacy automatic update-check marker ${marker} remains in ${artifact.name}:${entry.name}")
 						}
-						if (entry.name == updateCheckerClass && !classData.contains('https://github.com/Max-Haswell/Thermal-Mods/releases'))
-							throw new GradleException("The Thermal Mods update endpoint is missing from ${artifact.name}")
-						if (entry.name == updateCheckerClass && classData.contains('cpw/mods/fml/common/event/FMLServerStartedEvent'))
-							throw new GradleException("FMLServerStartedEvent is a mod lifecycle callback, not an event-bus Event: ${artifact.name}")
 					}
 				}
 				if (jarFile.getEntry('com/gamerforea/eventhelper/EventHelper.class') != null)
@@ -674,8 +669,9 @@ task verifyReleaseArtifacts {
 		if (!clientCoreSource.isFile() || clientCoreSource.getText('UTF-8').contains('required-after:EventHelper;'))
 			throw new GradleException('The CoFHCore client source must not declare an EventHelper dependency')
 		String serverCoreText = serverCoreSource.getText('UTF-8')
-		if (!(serverCoreText =~ /(?s)@EventHandler\s+public void serverStarted\(FMLServerStartedEvent var1\)\s*\{\s*ThermalModsUpdateChecker\.onDedicatedServerStarted\(\);\s*\}/))
-			throw new GradleException('CoFHCore must forward FMLServerStartedEvent through its @EventHandler callback to ThermalModsUpdateChecker')
+		String clientCoreText = clientCoreSource.getText('UTF-8')
+		if (serverCoreText.contains('ThermalModsUpdateChecker') || clientCoreText.contains('ThermalModsUpdateChecker'))
+			throw new GradleException('CoFHCore source must not initialize or reference an automatic Thermal Mods update checker')
 
 		File releaseMetadata = file("$buildDir/releases/release-metadata.properties")
 		def metadataLines = ["releaseTag=${releaseVersion}", "releaseNumber=${releaseNumber}"]

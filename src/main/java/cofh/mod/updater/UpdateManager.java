@@ -4,8 +4,8 @@ package cofh.mod.updater;
  * No-op compatibility shim for the legacy CoFH updater API. Public constructors
  * and registration methods remain available for old add-ons, but this class
  * never starts checks, registers listeners, sends notifications, or performs
- * network requests. Thermal Mods release checking is implemented separately in
- * {@link ThermalModsUpdateChecker}.
+ * network requests. The separate Thermal Mods automatic update checker has
+ * been removed.
  */
 public final class UpdateManager {
 	/** Retained for binaries compiled against the temporary v3 implementation. */
