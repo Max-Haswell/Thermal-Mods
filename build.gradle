@@ -214,6 +214,7 @@ def patchedUpstreamSources = [
 			[from: 'for(Map var6 : var3.values()) {', to: 'for(Object var6Object : var3.values()) {\n                  Map var6 = (Map)var6Object;', label: 'iterate raw field mappings with safe casts'],
 			[from: 'for(Entry var8 : var6.entrySet()) {', to: 'for(Object var8Object : var6.entrySet()) {\n                     Entry var8 = (Entry)var8Object;', label: 'iterate raw field entries with safe casts'],
 			[from: 'this.fields.put(var8.getValue(),', to: 'this.fields.put((String)var8.getValue(),', label: 'cast the raw field mapping name'],
+			[from: 'if(!var0) {', to: 'if(!var0 && cofh.asm.CodeChickenCoreCompatibility.shouldInitializeCoFHMcpMappings()) {', label: 'skip bundled MCP remapper on dedicated servers'],
 			[from: 'for(Map var11 : var4.values()) {', to: 'for(Object var11Object : var4.values()) {\n                  Map var11 = (Map)var11Object;', label: 'iterate raw method mappings with safe casts'],
 			[from: 'for(Entry var13 : var11.entrySet()) {', to: 'for(Object var13Object : var11.entrySet()) {\n                     Entry var13 = (Entry)var13Object;', label: 'iterate raw method entries with safe casts'],
 			[from: 'this.funcs.put(var13.getValue(),', to: 'this.funcs.put((String)var13.getValue(),', label: 'cast the raw method mapping name']
@@ -679,8 +680,8 @@ task verifyReleaseArtifacts {
 							if (classData.contains(marker))
 								throw new GradleException("Legacy automatic update-check marker ${marker} remains in ${artifact.name}:${entry.name}")
 						}
-						if (entry.name == obfMappingClass && (!classData.contains('getClassBytes') || !classData.contains('net.minecraft.world.World') || classData.contains('fml.deobfuscatedEnvironment')))
-							throw new GradleException("The CoFH MCP remapper no longer matches upstream 3.1.4-329 behavior in ${artifact.name}")
+						if (entry.name == obfMappingClass && (!classData.contains('getClassBytes') || !classData.contains('net.minecraft.world.World') || !classData.contains('shouldInitializeCoFHMcpMappings') || classData.contains('fml.deobfuscatedEnvironment')))
+							throw new GradleException("The CoFH MCP remapper must preserve the 3.1.4-329 client probe and gate dedicated-server initialization in ${artifact.name}")
 						if (entry.name == loadingPluginClass && (!classData.contains('CodeChickenCoreCompatibility') || !classData.contains('suppressMcpPluginOnDedicatedServer') || !classData.contains('shouldInitializeCoFHMcpMappings') || !classData.contains('Skipping its bundled MCP mapping initialization') || !classData.contains('getClassBytes')))
 							throw new GradleException("CoFHCore must suppress its own MCP mapping initialization on dedicated servers and retain the CodeChickenCore guard in ${artifact.name}")
 						if (entry.name == codeChickenCompatClass && (!classData.contains('CCCDeobfPlugin') || !classData.contains('ccc.dev.deobfuscate') || !classData.contains('McpPluginQueue') || !classData.contains('cofh.enableCodeChickenMcpRemapper') || !classData.contains('shouldInitializeCoFHMcpMappings')))
@@ -756,8 +757,8 @@ task verifyReleaseArtifacts {
 		if (!obfMappingSource.isFile())
 			throw new GradleException('The CoFHCore 3.1.4-329 ObfMapping source is missing')
 		String obfMappingText = obfMappingSource.getText('UTF-8')
-		if (!obfMappingText.contains('var0 = Launch.classLoader.getClassBytes("net.minecraft.world.World") == null;') || !obfMappingText.contains('if(!var0)') || obfMappingText.contains('Launch.blackboard.get("fml.deobfuscatedEnvironment")') || !obfMappingText.contains('for(Object var6Object : var3.values())') || !obfMappingText.contains('for(Object var8Object : var6.entrySet())') || !obfMappingText.contains('this.fields.put((String)var8.getValue(),') || !obfMappingText.contains('for(Object var11Object : var4.values())') || !obfMappingText.contains('for(Object var13Object : var11.entrySet())') || !obfMappingText.contains('this.funcs.put((String)var13.getValue(),'))
-			throw new GradleException('CoFH ObfMapping must retain upstream 3.1.4-329 MCP behavior while safely compiling raw mapping collections')
+		if (!obfMappingText.contains('var0 = Launch.classLoader.getClassBytes("net.minecraft.world.World") == null;') || !obfMappingText.contains('if(!var0 && cofh.asm.CodeChickenCoreCompatibility.shouldInitializeCoFHMcpMappings())') || obfMappingText.contains('Launch.blackboard.get("fml.deobfuscatedEnvironment")') || !obfMappingText.contains('for(Object var6Object : var3.values())') || !obfMappingText.contains('for(Object var8Object : var6.entrySet())') || !obfMappingText.contains('this.fields.put((String)var8.getValue(),') || !obfMappingText.contains('for(Object var11Object : var4.values())') || !obfMappingText.contains('for(Object var13Object : var11.entrySet())') || !obfMappingText.contains('this.funcs.put((String)var13.getValue(),'))
+			throw new GradleException('CoFH ObfMapping must retain its 3.1.4-329 client MCP behavior while suppressing its dedicated-server remapper and safely compiling raw collections')
 
 		File codeChickenCompatSource = file('src/main/java/cofh/asm/CodeChickenCoreCompatibility.java')
 		if (!codeChickenCompatSource.isFile())

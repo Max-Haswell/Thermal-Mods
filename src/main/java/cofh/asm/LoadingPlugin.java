@@ -183,7 +183,7 @@ public class LoadingPlugin implements IFMLLoadingPlugin
 		}
 
 		obfuscated = var0;
-		// CoFH's own access-transformer remapper opens the same MCP chooser as CodeChickenCore.
+		// CoFH's access-transformer path opens the same chooser; ObfMapping's static path is gated too.
 		if (!CodeChickenCoreCompatibility.shouldInitializeCoFHMcpMappings())
 			FMLLog.log(Level.INFO, "[CoFHCore] Skipping its bundled MCP mapping initialization on the dedicated server. Set -Dcofh.enableCodeChickenMcpRemapper=true to opt in.", new Object[0]);
 		else if (!obfuscated)
