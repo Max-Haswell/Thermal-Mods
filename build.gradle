@@ -615,6 +615,7 @@ task verifyReleaseArtifacts {
 				String obfMappingClass = 'cofh/repack/codechicken/lib/asm/ObfMapping.class'
 				String loadingPluginClass = 'cofh/asm/LoadingPlugin.class'
 				String codeChickenCompatClass = 'cofh/asm/CodeChickenCoreCompatibility.class'
+				String codeChickenMcpTransformerClass = 'cofh/asm/CodeChickenMcpRemapperTransformer.class'
 				String eventConfigClass = 'com/gamerforea/cofh/EventConfig.class'
 				String eventConfigCompatClass = 'cofh/thermaldynamics/util/EventConfigCompat.class'
 				String thermalDynamicsTileBaseClass = 'cofh/thermaldynamics/block/TileTDBase.class'
@@ -630,9 +631,11 @@ task verifyReleaseArtifacts {
 						throw new GradleException("The CoFHCore loading plugin is missing from ${artifact.name}")
 					if (jarFile.getEntry(codeChickenCompatClass) == null)
 						throw new GradleException("The CodeChickenCore MCP compatibility helper is missing from ${artifact.name}")
+					if (jarFile.getEntry(codeChickenMcpTransformerClass) == null)
+						throw new GradleException("The CodeChickenCore ObfMapping guard transformer is missing from ${artifact.name}")
 					if (jarFile.getEntry(eventConfigClass) == null)
 						throw new GradleException("The CoFH EventConfig compatibility class is missing from ${artifact.name}")
-				} else if (jarFile.getEntry(updateManagerClass) != null || jarFile.getEntry(obfMappingClass) != null || jarFile.getEntry(loadingPluginClass) != null || jarFile.getEntry(codeChickenCompatClass) != null || jarFile.getEntry(eventConfigClass) != null) {
+				} else if (jarFile.getEntry(updateManagerClass) != null || jarFile.getEntry(obfMappingClass) != null || jarFile.getEntry(loadingPluginClass) != null || jarFile.getEntry(codeChickenCompatClass) != null || jarFile.getEntry(codeChickenMcpTransformerClass) != null || jarFile.getEntry(eventConfigClass) != null) {
 					throw new GradleException("CoFHCore-only compatibility classes leaked into ${artifact.name}")
 				}
 				if (artifact.name.startsWith('Thermal.Dynamics-v') && jarFile.getEntry(eventConfigCompatClass) == null)
@@ -684,8 +687,10 @@ task verifyReleaseArtifacts {
 							throw new GradleException("The CoFH MCP remapper must preserve the 3.1.4-329 client probe and gate dedicated-server initialization in ${artifact.name}")
 						if (entry.name == loadingPluginClass && (!classData.contains('CodeChickenCoreCompatibility') || !classData.contains('suppressMcpPluginOnDedicatedServer') || !classData.contains('shouldInitializeCoFHMcpMappings') || !classData.contains('Skipping its bundled MCP mapping initialization') || !classData.contains('getClassBytes')))
 							throw new GradleException("CoFHCore must suppress its own MCP mapping initialization on dedicated servers and retain the CodeChickenCore guard in ${artifact.name}")
-						if (entry.name == codeChickenCompatClass && (!classData.contains('CCCDeobfPlugin') || !classData.contains('ccc.dev.deobfuscate') || !classData.contains('McpPluginQueue') || !classData.contains('cofh.enableCodeChickenMcpRemapper') || !classData.contains('shouldInitializeCoFHMcpMappings')))
-							throw new GradleException("The CodeChickenCore compatibility helper does not guard early and late MCP plugin registration in ${artifact.name}")
+						if (entry.name == codeChickenCompatClass && (!classData.contains('CCCDeobfPlugin') || !classData.contains('ccc.dev.deobfuscate') || !classData.contains('McpPluginQueue') || !classData.contains('cofh.enableCodeChickenMcpRemapper') || !classData.contains('shouldInitializeCoFHMcpMappings') || !classData.contains('codechicken.lib.asm') || !classData.contains('initializeCodeChickenMcpMappingsIfAllowed') || !classData.contains('CodeChickenMcpRemapperTransformer')))
+							throw new GradleException("The CodeChickenCore compatibility helper must suppress its queued plugin and its own ObfMapping initialization in ${artifact.name}")
+						if (entry.name == codeChickenMcpTransformerClass && (!classData.contains('codechicken.lib.asm.ObfMapping') || !classData.contains('loadMCPRemapper') || !classData.contains('initializeCodeChickenMcpMappingsIfAllowed') || !classData.contains('Gated CodeChickenCore')))
+							throw new GradleException("The early CodeChickenCore ObfMapping transformer is missing its MCP initialization gate in ${artifact.name}")
 						if (entry.name == eventConfigClass && (!classData.contains('useFastDuctChunkUnloadCheck') || !classData.contains('pipeBlackList') || !classData.contains('skipDuctTicksAmount')))
 							throw new GradleException("The CoFH EventConfig optional fields are missing from ${artifact.name}")
 						if (entry.name == eventConfigCompatClass && (!classData.contains('com.gamerforea.cofh.EventConfig') || !classData.contains('pipeBlackList') || !classData.contains('skipDuctTicksAmount') || !classData.contains('useFastDuctChunkUnloadCheck') || !classData.contains('getProtectionDomain')))
@@ -764,8 +769,15 @@ task verifyReleaseArtifacts {
 		if (!codeChickenCompatSource.isFile())
 			throw new GradleException('The CodeChickenCore MCP compatibility helper source is missing')
 		String codeChickenCompatText = codeChickenCompatSource.getText('UTF-8')
-		if (!codeChickenCompatText.contains('CCCDeobfPlugin') || !codeChickenCompatText.contains('ccc.dev.deobfuscate') || !codeChickenCompatText.contains('FMLLaunchHandler.side() != Side.SERVER') || !codeChickenCompatText.contains('Boolean.getBoolean(OVERRIDE_PROPERTY)') || !codeChickenCompatText.contains('System.setProperty(CCC_DEOBF_PROPERTY, "false")') || !codeChickenCompatText.contains('plugins.remove()') || !codeChickenCompatText.contains('findField(managerClass, "loadPlugins")') || !codeChickenCompatText.contains('new McpPluginQueue(pluginsList)') || !codeChickenCompatText.contains('class McpPluginQueue extends AbstractList<Object>') || !codeChickenCompatText.contains('shouldInitializeCoFHMcpMappings()') || !codeChickenCompatText.contains('cofh.enableCodeChickenMcpRemapper'))
-			throw new GradleException('The compatibility hook must suppress both CoFHCore and CodeChickenCore MCP remappers on dedicated servers unless explicitly overridden')
+		if (!codeChickenCompatText.contains('CCCDeobfPlugin') || !codeChickenCompatText.contains('ccc.dev.deobfuscate') || !codeChickenCompatText.contains('FMLLaunchHandler.side() != Side.SERVER') || !codeChickenCompatText.contains('Boolean.getBoolean(OVERRIDE_PROPERTY)') || !codeChickenCompatText.contains('System.setProperty(CCC_DEOBF_PROPERTY, "false")') || !codeChickenCompatText.contains('plugins.remove()') || !codeChickenCompatText.contains('findField(managerClass, "loadPlugins")') || !codeChickenCompatText.contains('new McpPluginQueue(pluginsList)') || !codeChickenCompatText.contains('class McpPluginQueue extends AbstractList<Object>') || !codeChickenCompatText.contains('shouldInitializeCoFHMcpMappings()') || !codeChickenCompatText.contains('cofh.enableCodeChickenMcpRemapper') || !codeChickenCompatText.contains('installCodeChickenMcpRemapperGuard()') || !codeChickenCompatText.contains('installTransformerExclusionFilter(Launch.classLoader)') || !codeChickenCompatText.contains('CodeChickenMcpRemapperTransformer.class.getName()') || !codeChickenCompatText.contains('restoreCodeChickenLibTransformerExclusion()') || !codeChickenCompatText.contains('initializeCodeChickenMcpMappingsIfAllowed()') || !codeChickenCompatText.contains('Class.forName("codechicken.lib.asm.ObfMapping", false, Launch.classLoader)'))
+			throw new GradleException('The compatibility hook must suppress the CCC plugin queue and gate CCC ObfMapping itself on dedicated servers unless explicitly overridden')
+
+		File codeChickenMcpTransformerSource = file('src/main/java/cofh/asm/CodeChickenMcpRemapperTransformer.java')
+		if (!codeChickenMcpTransformerSource.isFile())
+			throw new GradleException('The early CodeChickenCore ObfMapping guard transformer source is missing')
+		String codeChickenMcpTransformerText = codeChickenMcpTransformerSource.getText('UTF-8')
+		if (!codeChickenMcpTransformerText.contains('codechicken.lib.asm.ObfMapping') || !codeChickenMcpTransformerText.contains('loadMCPRemapper') || !codeChickenMcpTransformerText.contains('initializeCodeChickenMcpMappingsIfAllowed') || !codeChickenMcpTransformerText.contains('restoreCodeChickenLibTransformerExclusion()'))
+			throw new GradleException('The CodeChickenCore ObfMapping transformer must rewrite the static remapper call and restore CCC transformer exclusions')
 
 		File thermalDynamicsTileBaseSource = file('src/main/java/cofh/thermaldynamics/block/TileTDBase.java')
 		File thermalDynamicsTickHandlerSource = file('src/main/java/cofh/thermaldynamics/core/TickHandler.java')

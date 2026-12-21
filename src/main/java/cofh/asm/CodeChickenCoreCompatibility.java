@@ -3,17 +3,25 @@ package cofh.asm;
 import cpw.mods.fml.common.FMLLog;
 import cpw.mods.fml.relauncher.FMLLaunchHandler;
 import cpw.mods.fml.relauncher.Side;
+import net.minecraft.launchwrapper.Launch;
+import net.minecraft.launchwrapper.LaunchClassLoader;
 import org.apache.logging.log4j.Level;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.AbstractList;
+import java.util.AbstractSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
- * Prevents CodeChickenCore's optional MCP workspace setup from being queued on
- * a dedicated server. CodeChickenCore adds CCCDeobfPlugin from its own plugin
- * constructor, so a one-time queue scan alone can run too early.
+ * Prevents CodeChickenCore's optional MCP workspace setup on a dedicated
+ * server. CCC has both a queued CCCDeobfPlugin and a separate static
+ * ObfMapping initializer; both paths need independent guards.
  */
 public final class CodeChickenCoreCompatibility
 {
@@ -21,6 +29,8 @@ public final class CodeChickenCoreCompatibility
 	private static final String DEOBF_PLUGIN_NAME = "CCCDeobfPlugin";
 	private static final String CCC_DEOBF_PROPERTY = "ccc.dev.deobfuscate";
 	private static final String OVERRIDE_PROPERTY = "cofh.enableCodeChickenMcpRemapper";
+	private static final String CCC_ASM_TRANSFORMER_EXCLUSION = "codechicken.lib.asm";
+	private static volatile TransformerExclusionFilter transformerExclusionFilter;
 
 	private CodeChickenCoreCompatibility()
 	{
@@ -54,6 +64,8 @@ public final class CodeChickenCoreCompatibility
 				FMLLog.log(Level.WARN, "[CoFHCore] Could not disable " + CCC_DEOBF_PROPERTY + ": " + error, new Object[0]);
 			}
 
+			installCodeChickenMcpRemapperGuard();
+
 			Class<?> managerClass = Class.forName(COREMOD_MANAGER, false, CodeChickenCoreCompatibility.class.getClassLoader());
 			Field pluginsField = findField(managerClass, "loadPlugins");
 			if (pluginsField == null)
@@ -83,6 +95,151 @@ public final class CodeChickenCoreCompatibility
 		catch (Exception error)
 		{
 			FMLLog.log(Level.WARN, "[CoFHCore] Could not guard CodeChickenCore's MCP plugin queue: " + error, new Object[0]);
+		}
+	}
+
+	private static void installCodeChickenMcpRemapperGuard()
+	{
+		boolean exclusionFilterInstalled = false;
+		try
+		{
+			transformerExclusionFilter = installTransformerExclusionFilter(Launch.classLoader);
+			exclusionFilterInstalled = true;
+		}
+		catch (Throwable error)
+		{
+			FMLLog.log(Level.WARN, "[CoFHCore] Could not temporarily open CodeChickenCore's ASM package to guard its MCP remapper: " + error, new Object[0]);
+		}
+
+		try
+		{
+			Launch.classLoader.registerTransformer(CodeChickenMcpRemapperTransformer.class.getName());
+			FMLLog.log(Level.INFO, "[CoFHCore] Installed the early CodeChickenCore ObfMapping guard" + (exclusionFilterInstalled ? " and temporary transformer-exclusion filter." : "."), new Object[0]);
+		}
+		catch (Throwable error)
+		{
+			FMLLog.log(Level.WARN, "[CoFHCore] Could not register the early CodeChickenCore ObfMapping guard: " + error, new Object[0]);
+		}
+	}
+
+	private static TransformerExclusionFilter installTransformerExclusionFilter(LaunchClassLoader classLoader) throws Exception
+	{
+		if (classLoader == null)
+			throw new IllegalStateException("Launch.classLoader is not initialized");
+
+		Field exclusionField = findTransformerExclusionField(classLoader.getClass());
+		if (exclusionField == null)
+			throw new NoSuchFieldException("LaunchClassLoader transformer exclusion set");
+			exclusionField.setAccessible(true);
+		Object currentSet = exclusionField.get(classLoader);
+		if (!(currentSet instanceof Set))
+			throw new IllegalStateException(exclusionField.getName() + " is not a Set");
+
+		TransformerExclusionFilter filter;
+		Set<?> originalSet;
+		if (currentSet instanceof TransformerExclusionFilter)
+		{
+			filter = (TransformerExclusionFilter) currentSet;
+			originalSet = filter.delegate;
+		}
+		else
+		{
+			originalSet = (Set<?>) currentSet;
+			filter = new TransformerExclusionFilter((Set<String>) originalSet);
+		}
+
+		int replacedFields = 0;
+		for (Class<?> type = classLoader.getClass(); type != null; type = type.getSuperclass())
+		{
+			for (Field field : type.getDeclaredFields())
+			{
+				if (!isTransformerExclusionField(field))
+					continue;
+				field.setAccessible(true);
+				Object value = field.get(classLoader);
+				if (value == originalSet || value == filter)
+				{
+					if (value != filter)
+						field.set(classLoader, filter);
+					replacedFields++;
+				}
+			}
+		}
+		if (replacedFields == 0)
+			throw new IllegalStateException("Could not replace the LaunchClassLoader transformer exclusion set");
+
+		filter.removeCodeChickenLibExclusions();
+		return filter;
+	}
+
+	private static Field findTransformerExclusionField(Class<?> type)
+	{
+		for (Class<?> current = type; current != null; current = current.getSuperclass())
+		{
+			for (Field field : current.getDeclaredFields())
+			{
+				if (isTransformerExclusionField(field))
+					return field;
+			}
+		}
+		return null;
+	}
+
+	private static boolean isTransformerExclusionField(Field field)
+	{
+		String name = field.getName().toLowerCase(Locale.ENGLISH);
+		return !Modifier.isStatic(field.getModifiers())
+				&& Set.class.isAssignableFrom(field.getType())
+				&& name.contains("transformer")
+				&& (name.contains("exception") || name.contains("exclusion"));
+	}
+
+	public static void restoreCodeChickenLibTransformerExclusion()
+	{
+		TransformerExclusionFilter filter = transformerExclusionFilter;
+		if (filter != null)
+		{
+			filter.allowCodeChickenLibExclusion();
+			return;
+		}
+
+		try
+		{
+			if (Launch.classLoader != null)
+				Launch.classLoader.addTransformerExclusion(CCC_ASM_TRANSFORMER_EXCLUSION);
+		}
+		catch (Throwable ignored)
+		{
+		}
+	}
+
+	public static void initializeCodeChickenMcpMappingsIfAllowed()
+	{
+		if (!shouldInitializeCoFHMcpMappings())
+		{
+			FMLLog.log(Level.INFO, "[CoFHCore] Skipping CodeChickenCore's own MCP mapping initialization on the dedicated server.", new Object[0]);
+			return;
+		}
+
+		try
+		{
+			Class<?> mappingClass = Class.forName("codechicken.lib.asm.ObfMapping", false, Launch.classLoader);
+			Method loadRemapper = mappingClass.getDeclaredMethod("loadMCPRemapper");
+			loadRemapper.setAccessible(true);
+			loadRemapper.invoke(null);
+		}
+		catch (InvocationTargetException error)
+		{
+			Throwable cause = error.getCause();
+			if (cause instanceof RuntimeException)
+				throw (RuntimeException) cause;
+			if (cause instanceof Error)
+				throw (Error) cause;
+			throw new RuntimeException("CodeChickenCore MCP mapping initialization failed", cause);
+		}
+		catch (Exception error)
+		{
+			throw new RuntimeException("Could not initialize CodeChickenCore MCP mappings", error);
 		}
 	}
 
@@ -117,6 +274,60 @@ public final class CodeChickenCoreCompatibility
 			}
 		}
 		return null;
+	}
+
+	private static final class TransformerExclusionFilter extends AbstractSet<String>
+	{
+		private final Set<String> delegate;
+		private volatile boolean allowCodeChickenExclusion;
+
+		private TransformerExclusionFilter(Set<String> delegate)
+		{
+			this.delegate = delegate;
+		}
+
+		@Override
+		public Iterator<String> iterator()
+		{
+			return delegate.iterator();
+		}
+
+		@Override
+		public int size()
+		{
+			return delegate.size();
+		}
+
+		@Override
+		public boolean add(String prefix)
+		{
+			if (!allowCodeChickenExclusion && isCodeChickenLibExclusion(prefix))
+				return false;
+			return delegate.add(prefix);
+		}
+
+		private void removeCodeChickenLibExclusions()
+		{
+			Iterator<String> exclusions = delegate.iterator();
+			while (exclusions.hasNext())
+			{
+				if (isCodeChickenLibExclusion(exclusions.next()))
+					exclusions.remove();
+			}
+		}
+
+		private void allowCodeChickenLibExclusion()
+		{
+			allowCodeChickenExclusion = true;
+			delegate.add(CCC_ASM_TRANSFORMER_EXCLUSION);
+		}
+
+		private static boolean isCodeChickenLibExclusion(String prefix)
+		{
+			return CCC_ASM_TRANSFORMER_EXCLUSION.equals(prefix)
+					|| (CCC_ASM_TRANSFORMER_EXCLUSION + ".").equals(prefix)
+					|| (CCC_ASM_TRANSFORMER_EXCLUSION + ".ObfMapping").equals(prefix);
+		}
 	}
 
 	private static final class McpPluginQueue extends AbstractList<Object>
